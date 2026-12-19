@@ -256,6 +256,41 @@ std::string serialize_tick_json(const ProfileTick& tick) {
         j += num;
     }
 
+    j += "],\"topEndpoints\":[";
+    for (size_t i = 0; i < tick.top_endpoints.size(); ++i) {
+        if (i > 0) j.push_back(',');
+        const auto& e = tick.top_endpoints[i];
+        j += "{\"host\":\"" + json_escape(e.host) +
+             "\",\"remoteIp\":\"" + json_escape(e.remote_ip) +
+             "\",\"url\":\"" + json_escape(e.url) +
+             "\",\"topProcess\":\"" + json_escape(e.top_process) +
+             "\",\"dominantSegment\":\"" + segment_to_string(e.dominant_segment) + "\",";
+        std::snprintf(num, sizeof(num),
+                      "\"bytesInPerSec\":%llu,\"bytesOutPerSec\":%llu,\"peakBps\":%llu,"
+                      "\"totalBytes\":%llu,\"packetsPerSec\":%u,\"flowCount\":%u,\"processCount\":%u}",
+                      static_cast<unsigned long long>(e.bytes_in_per_sec),
+                      static_cast<unsigned long long>(e.bytes_out_per_sec),
+                      static_cast<unsigned long long>(e.peak_bps),
+                      static_cast<unsigned long long>(e.total_bytes),
+                      e.packets_per_sec, e.flow_count, e.process_count);
+        j += num;
+    }
+
+    j += "],\"alerts\":[";
+    for (size_t i = 0; i < tick.alerts.size(); ++i) {
+        if (i > 0) j.push_back(',');
+        const auto& a = tick.alerts[i];
+        std::snprintf(num, sizeof(num), "{\"seq\":%llu,\"timestampMs\":%llu,",
+                      static_cast<unsigned long long>(a.seq),
+                      static_cast<unsigned long long>(a.timestamp_ms));
+        j += num;
+        j += "\"kind\":\"" + json_escape(a.kind) +
+             "\",\"severity\":\"" + json_escape(a.severity) +
+             "\",\"processName\":\"" + json_escape(a.process_name) +
+             "\",\"endpoint\":\"" + json_escape(a.endpoint) +
+             "\",\"detail\":\"" + json_escape(a.detail) + "\"}";
+    }
+
     j += "],\"recentLogs\":[";
     for (size_t i = 0; i < tick.recent_logs.size(); ++i) {
         if (i > 0) j.push_back(',');

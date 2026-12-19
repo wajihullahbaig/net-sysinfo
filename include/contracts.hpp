@@ -39,6 +39,8 @@ struct ProfilerConfig {
     bool enable_jsonl = true;
     bool open_app_window = true;
     uint32_t run_duration_sec = 0;
+    uint64_t egress_alert_bps = 512 * 1024;
+    uint32_t high_rtt_alert_ms = 150;
 };
 
 struct FlowKey {
@@ -128,6 +130,31 @@ struct LogRecord {
     std::string message;
 };
 
+struct EndpointSummary {
+    std::string host;
+    std::string remote_ip;
+    std::string url;
+    std::string top_process;
+    TrafficSegment dominant_segment = TrafficSegment::ControlSignaling;
+    uint64_t bytes_in_per_sec = 0;
+    uint64_t bytes_out_per_sec = 0;
+    uint64_t peak_bps = 0;
+    uint64_t total_bytes = 0;
+    uint32_t packets_per_sec = 0;
+    uint32_t flow_count = 0;
+    uint32_t process_count = 0;
+};
+
+struct TrafficAlert {
+    uint64_t seq = 0;
+    uint64_t timestamp_ms = 0;
+    std::string kind;
+    std::string severity;
+    std::string process_name;
+    std::string endpoint;
+    std::string detail;
+};
+
 struct ProfileTick {
     uint64_t timestamp_epoch_ms = 0;
     uint64_t uptime_sec = 0;
@@ -144,6 +171,8 @@ struct ProfileTick {
     std::array<uint64_t, 4> segment_bytes_per_sec{};
     std::vector<ClusterNode> clusters;
     std::vector<FlowSnapshot> flows;
+    std::vector<EndpointSummary> top_endpoints;
+    std::vector<TrafficAlert> alerts;
     std::vector<LogRecord> recent_logs;
 };
 

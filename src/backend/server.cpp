@@ -5,6 +5,7 @@
 #include "diagnostics.hpp"
 #include "embedded_ui.hpp"
 #include "logger.hpp"
+#include "sys_audit.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -149,6 +150,12 @@ bool HttpSseServer::start(uint16_t preferred_port) {
     return true;
 }
 
+void HttpSseServer::set_control_handlers(std::function<bool(uint32_t)> on_switch_adapter,
+                                         std::function<void()> on_elevate_exit) {
+    on_switch_adapter_ = std::move(on_switch_adapter);
+    on_elevate_exit_ = std::move(on_elevate_exit);
+}
+
 void HttpSseServer::stop() {
     stop_requested_.store(true);
     if (listen_socket_ != ~static_cast<uintptr_t>(0)) {
@@ -216,6 +223,37 @@ void HttpSseServer::spawn_diagnostic_response(uintptr_t client_raw, std::string 
         } else if (p == "/api/probe") {
             const auto res = run_url_probe(query_param(q, "url"));
             json = serialize_probe_json(res);
+        } else if (p == "/api/ping") {
+            const auto res = run_ping_once(query_param(q, "target"));
+            json = serialize_ping_json(res);
+        } else if (p == "/api/audit/ports") {
+            json = serialize_ports_json(collect_listening_ports());
+        } else if (p == "/api/audit/dns") {
+            json = serialize_dns_cache_json(collect_dns_cache());
+        } else if (p == "/api/adapters") {
+            json = serialize_adapters_json(list_ipv4_adapters(active_ip_.load()));
+        } else if (p == "/api/adapter") {
+            const std::string ip_str = query_param(q, "ip");
+            in_addr addr{};
+            if (inet_pton(AF_INET, ip_str.c_str(), &addr) == 1 && on_switch_adapter_) {
+                const uint32_t ip_host = ntohl(addr.s_addr);
+                const bool switched = on_switch_adapter_(ip_host);
+                json = std::string("{\"ok\":") + (switched ? "true" : "false") +
+                       ",\"ipv4\":\"" + json_escape(ip_str) + "\"}";
+            } else {
+                json = "{\"ok\":false,\"error\":\"Invalid IPv4 address\"}";
+            }
+        } else if (p == "/api/elevate") {
+            const bool launched = relaunch_elevated(bound_port_);
+            json = std::string("{\"ok\":") + (launched ? "true" : "false") + "}";
+            send_json_response(sock, json);
+            closesocket(sock);
+            active_diag_workers_.fetch_sub(1);
+            if (launched && on_elevate_exit_) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                on_elevate_exit_();
+            }
+            return;
         }
 
         send_json_response(sock, json);
@@ -243,7 +281,9 @@ void HttpSseServer::handle_client(uintptr_t client_raw) {
     std::string query;
     split_request_target(std::string_view(req_buf, static_cast<size_t>(n)), path, query);
 
-    if (path == "/api/tracert/resolve" || path == "/api/tracert/hop" || path == "/api/probe") {
+    if (path == "/api/tracert/resolve" || path == "/api/tracert/hop" || path == "/api/probe" ||
+        path == "/api/ping" || path == "/api/audit/ports" || path == "/api/audit/dns" ||
+        path == "/api/adapters" || path == "/api/adapter" || path == "/api/elevate") {
         spawn_diagnostic_response(client_raw, std::move(path), std::move(query));
         return;
     }

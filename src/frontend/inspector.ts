@@ -5,6 +5,7 @@ import {
   formatUptime,
   type TrafficSegment
 } from "./contracts.js";
+import { exportCsvFile, exportJsonFile } from "./export_utils.js";
 import type { ProfilerStore } from "./state.js";
 
 function escapeHtml(text: string): string {
@@ -68,8 +69,10 @@ export class InspectorView {
   private renderStatusHeader(): void {
     const dot = document.getElementById("live-dot");
     const btn = document.getElementById("btn-pause");
+    const scrubBanner = document.getElementById("scrub-banner");
+    const scrubLabel = document.getElementById("scrub-offset-label");
     if (dot) {
-      dot.className = this.store.isPaused()
+      dot.className = this.store.isScrubbing() || this.store.isPaused()
         ? "status-dot paused"
         : this.store.isConnected()
           ? "status-dot live"
@@ -78,19 +81,28 @@ export class InspectorView {
     if (btn) {
       btn.textContent = this.store.isPaused() ? "▶ Resume" : "⏸ Pause";
     }
+    if (scrubBanner) {
+      scrubBanner.style.display = this.store.isScrubbing() ? "inline-flex" : "none";
+    }
+    if (scrubLabel && this.store.isScrubbing()) {
+      scrubLabel.textContent = `⏪ T-${this.store.getScrubOffsetSec()}s`;
+    }
   }
 
   private renderCaptureBadge(mode: "RAW_PACKET" | "IPHLPAPI_FALLBACK"): void {
     const badge = document.getElementById("capture-badge");
+    const elevBtn = document.getElementById("btn-elevate");
     if (!badge) return;
     if (mode === "RAW_PACKET") {
       badge.className = "badge badge-raw";
       badge.textContent = "RAW PACKET · SIO_RCVALL";
-      badge.title = "Elevated raw IPv4 capture active: inspecting TCP flags, packet sizes, DNS & TLS SNI";
+      badge.title = "Elevated raw IPv4 capture active: inspecting TCP flags, packet sizes, DNS, HTTP URLs & TLS SNI";
+      if (elevBtn) elevBtn.style.display = "none";
     } else {
       badge.className = "badge badge-fallback";
       badge.textContent = "KERNEL TABLE · IPHLPAPI";
-      badge.title = "Standard user mode: reading Win32 socket tables + NIC counters (run as Administrator for raw packet & TLS SNI)";
+      badge.title = "Standard user mode: reading Win32 socket tables + NIC counters (click Elevate for raw packet & TLS SNI)";
+      if (elevBtn) elevBtn.style.display = "inline-block";
     }
   }
 
@@ -225,6 +237,23 @@ export class InspectorView {
       if (btn?.dataset["flowTrace"]) {
         this.onTraceTarget(btn.dataset["flowTrace"]);
       }
+    });
+
+    document.getElementById("btn-export-flows-csv")?.addEventListener("click", () => {
+      const flows = this.store.getFilteredFlows();
+      exportCsvFile(
+        "net-sysinfo-flows",
+        ["Process", "PID", "Protocol", "LocalIP", "LocalPort", "RemoteIP", "RemotePort", "Domain", "URL", "Segment", "DownBps", "UpBps", "PPS", "TotalBytes", "RttMs", "Flags"],
+        flows.map((f) => [
+          f.processName, f.pid, f.protocol, f.localIp, f.localPort, f.remoteIp, f.remotePort,
+          f.domain, f.url, f.segment, f.bytesInPerSec, f.bytesOutPerSec, f.packetsPerSec,
+          f.totalBytes, f.rttMs, f.tcpFlags
+        ])
+      );
+    });
+
+    document.getElementById("btn-export-flows-json")?.addEventListener("click", () => {
+      exportJsonFile("net-sysinfo-flows", this.store.getFilteredFlows());
     });
   }
 

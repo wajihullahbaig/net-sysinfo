@@ -1,4 +1,4 @@
-import type { TrafficDirection, TrafficSegment } from "./contracts.js";
+import type { NetworkAdapterInfo, TrafficDirection, TrafficSegment } from "./contracts.js";
 import { ClusterGraphView } from "./canvas_clusters.js";
 import { TimelineChartsView } from "./canvas_timeline.js";
 import { ClusterTreeView } from "./cluster_tree.js";
@@ -6,6 +6,7 @@ import { DiagnosticsPanelView } from "./diagnostics_panel.js";
 import { InspectorView } from "./inspector.js";
 import { LogDrawerView } from "./log_drawer.js";
 import { ProfilerStore, REFRESH_PRESETS_MS, type FlowSortColumn } from "./state.js";
+import { TopTalkersView } from "./top_talkers.js";
 import { ZoomController } from "./zoom.js";
 
 function formatIntervalSec(ms: number): string {
@@ -30,11 +31,13 @@ function bootstrap(): void {
   const diagView = new DiagnosticsPanelView(diagModal);
   const onTraceTarget = (target: string): void => diagView.openAndTrace(target);
   const onProbeUrl = (url: string): void => diagView.openAndProbe(url);
+  const onPingTarget = (target: string): void => diagView.openAndPing(target);
 
   const clusterView = new ClusterGraphView(clusterCanvas, clusterTooltip, store, zoom);
   const treeView = new ClusterTreeView(treeOverlay, store, onTraceTarget, onProbeUrl);
   const chartsView = new TimelineChartsView(waveCanvas, histCanvas, store, zoom);
   const inspectorView = new InspectorView(store, onTraceTarget, onProbeUrl);
+  const topTalkersView = new TopTalkersView(store, onTraceTarget, onPingTarget, onProbeUrl);
   const logDrawerView = new LogDrawerView(store);
 
   const syncZoomLabels = (): void => {
@@ -57,7 +60,40 @@ function bootstrap(): void {
     treeView.render();
     chartsView.render();
     inspectorView.render();
+    topTalkersView.render();
     logDrawerView.render();
+  });
+
+  document.getElementById("btn-exit-scrub")?.addEventListener("click", () => store.exitScrub());
+
+  const adapterSel = document.getElementById("adapter-select") as HTMLSelectElement | null;
+  const loadAdapters = async (): Promise<void> => {
+    if (!adapterSel) return;
+    try {
+      const resp = await fetch("/api/adapters");
+      const data = (await resp.json()) as { adapters?: NetworkAdapterInfo[] };
+      const list = data.adapters ?? [];
+      if (list.length === 0) return;
+      adapterSel.innerHTML = list
+        .map(
+          (a) =>
+            `<option value="${a.ipv4}" ${a.isCurrent ? "selected" : ""}>${a.name} (${a.ipv4})</option>`
+        )
+        .join("");
+    } catch {
+      // Adapter list stays fallback until next refresh.
+    }
+  };
+  void loadAdapters();
+  adapterSel?.addEventListener("change", () => {
+    const ip = adapterSel.value;
+    if (ip) {
+      void fetch(`/api/adapter?ip=${encodeURIComponent(ip)}`).then(() => store.commitLiveTickNow());
+    }
+  });
+
+  document.getElementById("btn-elevate")?.addEventListener("click", () => {
+    void fetch("/api/elevate");
   });
 
   document.getElementById("btn-zoom-out")?.addEventListener("click", () => zoom.stepUiZoom(-1));

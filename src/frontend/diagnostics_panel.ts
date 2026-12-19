@@ -1,4 +1,7 @@
 import type { ResolvedTarget, TraceHopDetail } from "./contracts.js";
+import { AuditTabView } from "./audit_tab.js";
+import { exportCsvFile, exportJsonFile } from "./export_utils.js";
+import { PingMonitorTabView } from "./ping_tab.js";
 import { UrlProbeTabView } from "./url_probe_tab.js";
 import { TraceWorldMap } from "./world_map.js";
 
@@ -16,6 +19,8 @@ export class DiagnosticsPanelView {
   private readonly modal: HTMLElement;
   private readonly worldMap: TraceWorldMap | null;
   private readonly probeTab: UrlProbeTabView;
+  private readonly pingTab: PingMonitorTabView;
+  private readonly auditTab: AuditTabView;
 
   private traceRunId = 0;
   private traceRunning = false;
@@ -32,6 +37,11 @@ export class DiagnosticsPanelView {
     const mapTooltip = document.getElementById("trace-map-tooltip");
     this.worldMap = mapCanvas && mapTooltip ? new TraceWorldMap(mapCanvas, mapTooltip) : null;
     this.probeTab = new UrlProbeTabView();
+    this.pingTab = new PingMonitorTabView();
+    this.auditTab = new AuditTabView(
+      (target) => this.openAndTrace(target),
+      (url) => this.openAndProbe(url)
+    );
     this.bindEvents();
   }
 
@@ -52,6 +62,12 @@ export class DiagnosticsPanelView {
     void this.probeTab.runUrlProbe(url);
   }
 
+  public openAndPing(target: string): void {
+    this.modal.classList.add("open");
+    this.switchTab("ping");
+    requestAnimationFrame(() => this.pingTab.startTarget(target));
+  }
+
   public toggleOpen(): void {
     this.modal.classList.toggle("open");
     if (this.modal.classList.contains("open")) {
@@ -68,16 +84,26 @@ export class DiagnosticsPanelView {
     }
   }
 
-  private switchTab(tab: "tracert" | "probe"): void {
+  private switchTab(tab: "tracert" | "probe" | "ping" | "audit"): void {
     document.querySelectorAll<HTMLElement>("[data-diag-tab]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset["diagTab"] === tab);
     });
-    const tracePane = document.getElementById("diag-pane-tracert");
-    const probePane = document.getElementById("diag-pane-probe");
-    if (tracePane) tracePane.style.display = tab === "tracert" ? "flex" : "none";
-    if (probePane) probePane.style.display = tab === "probe" ? "flex" : "none";
+    const panes: Record<"tracert" | "probe" | "ping" | "audit", string> = {
+      tracert: "diag-pane-tracert",
+      probe: "diag-pane-probe",
+      ping: "diag-pane-ping",
+      audit: "diag-pane-audit"
+    };
+    (["tracert", "probe", "ping", "audit"] as const).forEach((k) => {
+      const el = document.getElementById(panes[k]);
+      if (el) el.style.display = k === tab ? "flex" : "none";
+    });
     if (tab === "tracert") {
       requestAnimationFrame(() => this.worldMap?.render(this.hops));
+    } else if (tab === "ping") {
+      requestAnimationFrame(() => this.pingTab.render());
+    } else if (tab === "audit") {
+      void this.auditTab.refresh();
     }
   }
 
@@ -306,9 +332,26 @@ export class DiagnosticsPanelView {
 
     document.querySelectorAll<HTMLElement>("[data-diag-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const tab = btn.dataset["diagTab"] === "probe" ? "probe" : "tracert";
-        this.switchTab(tab);
+        const t = btn.dataset["diagTab"];
+        if (t === "tracert" || t === "probe" || t === "ping" || t === "audit") {
+          this.switchTab(t);
+        }
       });
+    });
+
+    document.getElementById("btn-export-hops-csv")?.addEventListener("click", () => {
+      exportCsvFile(
+        "net-sysinfo-tracert-hops",
+        ["TTL", "Zone", "Address", "Hostname", "City", "Country", "ISP", "AvgMs", "DeltaMs", "MinMs", "MaxMs", "JitterMs", "LossPct", "Status"],
+        this.hops.map((h) => [
+          h.ttl, h.zone, h.address, h.hostname, h.city, h.country, h.isp,
+          h.avgMs, h.deltaMs ?? 0, h.minMs, h.maxMs, h.jitterMs, h.lossPct, h.icmpStatus
+        ])
+      );
+    });
+
+    document.getElementById("btn-export-hops-json")?.addEventListener("click", () => {
+      exportJsonFile("net-sysinfo-tracert-hops", { target: this.resolvedInfo, hops: this.hops });
     });
 
     document.getElementById("btn-run-trace")?.addEventListener("click", () => {

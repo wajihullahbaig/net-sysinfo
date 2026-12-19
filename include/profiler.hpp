@@ -48,11 +48,26 @@ private:
         std::string http_path;
     };
 
+    struct EndpointHistory {
+        std::string remote_ip;
+        std::string url;
+        std::string top_process;
+        TrafficSegment dominant_segment = TrafficSegment::ControlSignaling;
+        uint64_t session_bytes = 0;
+        uint64_t peak_bps = 0;
+        uint64_t last_seen_ms = 0;
+    };
+
     void enqueue_reverse_dns(uint32_t ipv4_host_order);
     void reverse_dns_loop();
     void update_fallback_flows(double dt_sec, uint32_t local_ip, const ProcessMapper& proc_mapper,
                                uint64_t& nic_bps_in, uint64_t& nic_bps_out,
                                uint32_t& nic_pps_in, uint32_t& nic_pps_out);
+    std::vector<EndpointSummary> rollup_top_endpoints(const std::vector<FlowSnapshot>& flows,
+                                                      double dt_sec, uint64_t now_ms);
+    void evaluate_alerts(const std::vector<FlowSnapshot>& flows, uint64_t now_ms);
+    void push_alert(uint64_t now_ms, std::string_view kind, std::string_view severity,
+                    std::string_view proc, std::string_view endpoint, std::string_view detail);
 
     ProfilerConfig cfg_;
     uint64_t start_tick_ms_ = 0;
@@ -68,6 +83,11 @@ private:
 
     InterfaceCounters prev_nic_{};
     bool has_prev_nic_ = false;
+
+    std::unordered_map<std::string, EndpointHistory> endpoint_history_;
+    std::unordered_map<std::string, uint64_t> alert_cooldowns_;
+    std::deque<TrafficAlert> recent_alerts_;
+    uint64_t next_alert_seq_ = 0;
 
     std::mutex dns_mutex_;
     std::condition_variable dns_cv_;

@@ -30,6 +30,7 @@ export class TimelineChartsView {
     this.histCtx = hCtx;
     this.store = store;
     this.zoom = zoom;
+    this.bindScrubbing();
   }
 
   public render(): void {
@@ -123,7 +124,47 @@ export class TimelineChartsView {
       ctx.fillText("↑ EGRESS ONLY", w - 10, fs + 4);
     }
 
+    const scrubFrac = this.store.getScrubFraction();
+    if (scrubFrac !== null) {
+      const sx = scrubFrac * w;
+      ctx.strokeStyle = "#c29b61";
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(sx, padTop);
+      ctx.lineTo(sx, h - padBottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const offsetSec = this.store.getScrubOffsetSec();
+      ctx.font = `700 ${Math.round(10.5 * uiScale)}px Consolas, monospace`;
+      ctx.fillStyle = "#e0b97a";
+      ctx.textAlign = sx > w * 0.78 ? "right" : "left";
+      ctx.fillText(`⏪ T-${offsetSec}s`, sx + (sx > w * 0.78 ? -6 : 6), padTop + 12);
+    }
+
     ctx.restore();
+  }
+
+  private bindScrubbing(): void {
+    let scrubbing = false;
+    const applyAt = (ev: MouseEvent): void => {
+      const rect = this.waveCanvas.getBoundingClientRect();
+      const frac = (ev.clientX - rect.left) / Math.max(1, rect.width);
+      this.store.scrubToFraction(frac);
+    };
+    this.waveCanvas.style.cursor = "crosshair";
+    this.waveCanvas.title = "Click or drag to scrub back through the last 60 seconds";
+    this.waveCanvas.addEventListener("mousedown", (ev: MouseEvent) => {
+      scrubbing = true;
+      applyAt(ev);
+    });
+    this.waveCanvas.addEventListener("mousemove", (ev: MouseEvent) => {
+      if (scrubbing) applyAt(ev);
+    });
+    window.addEventListener("mouseup", () => {
+      scrubbing = false;
+    });
   }
 
   private renderPacketSizeHistogram(): void {

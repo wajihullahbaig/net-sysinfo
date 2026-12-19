@@ -170,3 +170,7 @@ Managed via `spdlog` rotating file sinks (default 5 MB max size, 2 rotated backu
      "error": ""
    }
    ```
+4. **`GET /api/ping?target=<host_or_ip>`**: Returns `{ ok, rttMs, replyTtl, target, resolvedIp, status, error }`.
+5. **`GET /api/audit/ports`** & **`GET /api/audit/dns`**: Return `{ ports: [...] }` (`protocol`, `bindAddress`, `port`, `pid`, `processName`, `exposure`) and `{ entries: [...] }` (`domain`, `type`, `source`).
+6. **`GET /api/adapters`**, **`GET /api/adapter?ip=<A.B.C.D>`**, & **`GET /api/elevate`**: Enumerate active IPv4 NICs, live-rebind capture to a chosen adapter, or trigger UAC elevation.
+7. **`ProfileTick.topEndpoints` & `ProfileTick.alerts`**: Cumulative session heavy-hitter websites/IPs (`host`, `remoteIp`, `url`, `topProcess`, `bytesInPerSec`, `bytesOutPerSec`, `peakBps`, `totalBytes`, `flowCount`, `processCount`) and cooldown-debounced alerts (`EGRESS_SPIKE`, `HIGH_RTT`, `TCP_RST`).

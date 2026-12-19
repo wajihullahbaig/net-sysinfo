@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -126,14 +127,30 @@ int main(int argc, char* argv[]) {
     netprof::FlowProfiler profiler(cfg);
     netprof::PacketCapturer capturer;
 
-    const uint32_t local_ip = cfg.bind_ipv4_host_order != 0
-                                  ? cfg.bind_ipv4_host_order
-                                  : netprof::detect_primary_ipv4();
-    const bool raw_ok = capturer.start(local_ip, [&profiler](const netprof::PacketSample& pkt) {
-        profiler.ingest_packet(pkt);
-    });
-    const auto mode = raw_ok ? netprof::CaptureMode::RawPacket : netprof::CaptureMode::IpHelperFallback;
-    proc_mapper.refresh(raw_ok);
+    std::atomic<uint32_t> active_ip{cfg.bind_ipv4_host_order != 0
+                                        ? cfg.bind_ipv4_host_order
+                                        : netprof::detect_primary_ipv4()};
+    std::atomic<bool> raw_active{false};
+    std::mutex capture_switch_mutex;
+
+    auto start_capture_on = [&](uint32_t ip) -> bool {
+        std::lock_guard<std::mutex> lock(capture_switch_mutex);
+        active_ip.store(ip);
+        server.set_active_ip(ip);
+        const bool ok = capturer.start(ip, [&profiler](const netprof::PacketSample& pkt) {
+            profiler.ingest_packet(pkt);
+        });
+        raw_active.store(ok);
+        netprof::logger::info("APP", "Active adapter set to " + netprof::format_ipv4_host(ip) +
+                                     (ok ? " (RAW_PACKET)" : " (IPHLPAPI_FALLBACK)"));
+        return true;
+    };
+
+    start_capture_on(active_ip.load());
+    server.set_control_handlers(
+        [&](uint32_t new_ip) { return start_capture_on(new_ip); },
+        []() { g_shutdown_requested.store(true); });
+    proc_mapper.refresh(raw_active.load());
 
     if (cfg.open_app_window) {
         launch_app_window(server.bound_port());
@@ -152,12 +169,14 @@ int main(int argc, char* argv[]) {
             break;
         }
 
+        const bool is_raw = raw_active.load();
         if (now_ms - last_proc_refresh_ms >= cfg.proc_refresh_ms) {
-            proc_mapper.refresh(raw_ok);
+            proc_mapper.refresh(is_raw);
             last_proc_refresh_ms = now_ms;
         }
 
-        const netprof::ProfileTick tick = profiler.build_tick(mode, local_ip, proc_mapper);
+        const auto mode = is_raw ? netprof::CaptureMode::RawPacket : netprof::CaptureMode::IpHelperFallback;
+        const netprof::ProfileTick tick = profiler.build_tick(mode, active_ip.load(), proc_mapper);
         const std::string payload = netprof::serialize_tick_json(tick);
         server.broadcast_tick(payload);
 

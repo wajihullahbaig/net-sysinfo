@@ -11,6 +11,7 @@ const outHeader = path.join(rootDir, "build", "generated", "embedded_ui.hpp");
 
 const moduleOrder = [
   "contracts.js",
+  "export_utils.js",
   "zoom.js",
   "state.js",
   "canvas_conduits.js",
@@ -20,7 +21,10 @@ const moduleOrder = [
   "world_map_data.js",
   "world_map.js",
   "url_probe_tab.js",
+  "ping_tab.js",
+  "audit_tab.js",
   "diagnostics_panel.js",
+  "top_talkers.js",
   "inspector.js",
   "log_drawer.js",
   "app.js"

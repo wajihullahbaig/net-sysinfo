@@ -35,6 +35,9 @@ export class ProfilerStore {
   private refreshIntervalMs = 2000;
 
   private readonly history: HistoryPoint[] = [];
+  private readonly tickArchive: ProfileTick[] = [];
+  private lastArchiveMs = 0;
+  private scrubIndex: number | null = null;
   private readonly logs: LogRecord[] = [];
   private lastLogSeq = 0;
 
@@ -92,7 +95,44 @@ export class ProfilerStore {
   }
 
   public getTick(): ProfileTick | null {
+    if (this.scrubIndex !== null) {
+      return this.tickArchive[this.scrubIndex] ?? this.displayedTick;
+    }
     return this.displayedTick;
+  }
+
+  public isScrubbing(): boolean {
+    return this.scrubIndex !== null;
+  }
+
+  public getScrubOffsetSec(): number {
+    if (this.scrubIndex === null || !this.liveTick) return 0;
+    const snap = this.tickArchive[this.scrubIndex];
+    if (!snap) return 0;
+    return Math.max(0, Math.round((this.liveTick.timestampMs - snap.timestampMs) / 1000));
+  }
+
+  public getScrubFraction(): number | null {
+    if (this.scrubIndex === null || this.tickArchive.length <= 1) return null;
+    return this.scrubIndex / (this.tickArchive.length - 1);
+  }
+
+  public scrubToFraction(frac: number): void {
+    if (this.tickArchive.length === 0) return;
+    const clamped = Math.min(1, Math.max(0, frac));
+    if (clamped >= 0.985) {
+      this.exitScrub();
+      return;
+    }
+    this.scrubIndex = Math.round(clamped * (this.tickArchive.length - 1));
+    this.notify();
+  }
+
+  public exitScrub(): void {
+    if (this.scrubIndex !== null) {
+      this.scrubIndex = null;
+      this.commitLiveTickNow();
+    }
   }
 
   public getHistory(): readonly HistoryPoint[] {
@@ -268,13 +308,14 @@ export class ProfilerStore {
   }
 
   public getFilteredFlows(): FlowRecord[] {
-    if (!this.displayedTick) {
+    const activeTick = this.getTick();
+    if (!activeTick) {
       return [];
     }
     const q = this.searchQuery;
     const dir = this.direction;
 
-    const filtered = this.displayedTick.flows.filter((f) => {
+    const filtered = activeTick.flows.filter((f) => {
       if (this.segmentFilter !== "ALL" && f.segment !== this.segmentFilter) {
         return false;
       }
@@ -379,7 +420,18 @@ export class ProfilerStore {
     }
 
     const now = performance.now();
-    if (!this.displayedTick || now - this.lastDisplayCommitMs >= this.refreshIntervalMs) {
+    if (now - this.lastArchiveMs >= 1000 || this.tickArchive.length === 0) {
+      this.lastArchiveMs = now;
+      this.tickArchive.push(tick);
+      if (this.tickArchive.length > 60) {
+        this.tickArchive.shift();
+        if (this.scrubIndex !== null && this.scrubIndex > 0) {
+          this.scrubIndex -= 1;
+        }
+      }
+    }
+
+    if (this.scrubIndex === null && (!this.displayedTick || now - this.lastDisplayCommitMs >= this.refreshIntervalMs)) {
       this.displayedTick = tick;
       this.lastDisplayCommitMs = now;
       this.notify();

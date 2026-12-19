@@ -12,6 +12,8 @@ A lightweight, self-contained realtime Windows network traffic profiler and acti
 - **Global Route Tracer (`tracert`) & URL Connectivity Probe:** Built-in Diagnostics Studio featuring a self-contained **Global Hop Geolocation World Map**, 3-probe per-hop ICMP route telemetry (min/avg/max/jitter, `+Δ` link jump, loss %, PTR hostnames, city/ISP), and a native `WinHTTP` URL timing waterfall (`DNS`, `TCP Connect`, `TLS Handshake`, `HTTP TTFB`).
 - **Sortable, Searchable, Filterable Tables:** Every table (Deep Flow Inspector, Traceroute Hops, URL Probe History, and `spdlog` Console) supports live search, multi-criteria filtering, and ascending/descending column sorting.
 - **Observed URLs:** In raw packet (Administrator) mode, flows show `https://<host>` from TLS SNI and full `http://<host>/<path>` for plaintext HTTP; click any URL to run a connectivity probe, or tick **Has URL** to filter. HTTPS paths are encrypted and never visible.
+- **High-Traffic Sites & IPs, Alerts & Time-Machine:** Track cumulative heavy-hitter websites/IPs across processes, click anywhere on the 60s Throughput Timeline to rewind and inspect past spikes, export any table to CSV/JSON, and monitor Egress/RTT/TCP-RST alerts.
+- **Live Ping Monitor, Ports/DNS Audit & NIC Controls:** Monitor up to 3 hosts at 1 Hz with live jitter sparklines, audit open listening ports (`LAN EXPOSED` vs `LOOPBACK`) and Windows DNS cache, switch active IPv4 adapters live, or click **⚡ Elevate** to relaunch via UAC into raw packet mode.
 - **Structured `spdlog` Logging:** Multi-sink logging to console, rotating `logs/net-profiler.log`, structured `logs/traffic-events.jsonl`, and an interactive live log drawer inside the UI.
 
 ## Build

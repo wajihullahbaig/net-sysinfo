@@ -63,6 +63,64 @@ export interface LogRecord {
   readonly message: string;
 }
 
+export interface EndpointSummary {
+  readonly host: string;
+  readonly remoteIp: string;
+  readonly url: string;
+  readonly topProcess: string;
+  readonly dominantSegment: TrafficSegment;
+  readonly bytesInPerSec: number;
+  readonly bytesOutPerSec: number;
+  readonly peakBps: number;
+  readonly totalBytes: number;
+  readonly packetsPerSec: number;
+  readonly flowCount: number;
+  readonly processCount: number;
+}
+
+export interface TrafficAlert {
+  readonly seq: number;
+  readonly timestampMs: number;
+  readonly kind: string;
+  readonly severity: string;
+  readonly processName: string;
+  readonly endpoint: string;
+  readonly detail: string;
+}
+
+export interface ListeningPort {
+  readonly protocol: string;
+  readonly bindAddress: string;
+  readonly processName: string;
+  readonly exposure: string;
+  readonly port: number;
+  readonly pid: number;
+}
+
+export interface DnsCacheEntry {
+  readonly domain: string;
+  readonly type: string;
+  readonly source: string;
+}
+
+export interface NetworkAdapterInfo {
+  readonly name: string;
+  readonly description: string;
+  readonly ipv4: string;
+  readonly speedMbps: number;
+  readonly isCurrent: boolean;
+}
+
+export interface PingResult {
+  readonly ok: boolean;
+  readonly rttMs: number;
+  readonly replyTtl: number;
+  readonly target: string;
+  readonly resolvedIp: string;
+  readonly status: string;
+  readonly error: string;
+}
+
 export interface ProfileTick {
   readonly timestampMs: number;
   readonly uptimeSec: number;
@@ -73,6 +131,8 @@ export interface ProfileTick {
   readonly segmentBytesPerSec: Readonly<Record<TrafficSegment, number>>;
   readonly clusters: readonly ClusterNode[];
   readonly flows: readonly FlowRecord[];
+  readonly topEndpoints: readonly EndpointSummary[];
+  readonly alerts: readonly TrafficAlert[];
   readonly recentLogs: readonly LogRecord[];
 }
 

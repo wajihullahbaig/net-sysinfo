@@ -13,8 +13,17 @@
         <span id="live-dot" class="status-dot live"></span>
         <span class="brand-title">NET-SYSINFO</span>
         <span id="capture-badge" class="badge badge-raw">INITIALIZING</span>
-        <span class="meta-chip">NIC <b id="hdr-ip">0.0.0.0</b></span>
+        <button type="button" id="btn-elevate" class="action-btn elevate-btn" style="display:none;" title="Relaunch elevated via Windows UAC for raw packet, TLS SNI, and HTTP URL capture">⚡ Elevate</button>
+        <select id="adapter-select" class="compact-select" title="Switch active network adapter">
+          <option value="">NIC <span id="hdr-ip">0.0.0.0</span></option>
+        </select>
+        <span class="meta-chip" style="display:none;"><b id="hdr-ip">0.0.0.0</b></span>
         <span class="meta-chip">UP <b id="hdr-uptime">00:00</b></span>
+
+        <span id="scrub-banner" class="scrub-banner" style="display:none;">
+          <b id="scrub-offset-label">⏪ T-0s</b>
+          <button type="button" id="btn-exit-scrub" class="icon-btn">Live</button>
+        </span>
 
         <div class="dir-filters" title="Filter visualization and tables by traffic direction">
           <button type="button" class="pill-btn active" data-direction="BOTH">⇅ Both</button>
@@ -48,7 +57,7 @@
           <button type="button" id="btn-zoom-in" class="icon-btn" aria-label="Zoom in">+</button>
         </div>
 
-        <button type="button" id="btn-open-diag" class="action-btn accent-btn">Diagnostics (Tracert / URL)</button>
+        <button type="button" id="btn-open-diag" class="action-btn accent-btn">Diagnostics &amp; Audit</button>
         <button type="button" id="btn-pause" class="action-btn">⏸ Pause</button>
       </div>
     </header>
@@ -108,6 +117,7 @@
           <section class="panel">
             <div class="panel-header">
               <span>60S DIRECTIONAL THROUGHPUT</span>
+              <span class="panel-hint">Click chart to rewind</span>
             </div>
             <canvas id="wave-canvas" class="chart-canvas"></canvas>
           </section>
@@ -121,8 +131,16 @@
 
         <section class="panel" style="flex:1;">
           <div class="panel-header flow-header-bar">
-            <span>DEEP FLOW INSPECTOR</span>
             <div class="header-tools">
+              <button type="button" class="pill-btn active" data-inspector-tab="flows">Live Flows</button>
+              <button type="button" class="pill-btn" data-inspector-tab="sites">High-Traffic Sites &amp; IPs</button>
+              <button type="button" class="pill-btn" data-inspector-tab="alerts">Alerts <span id="alerts-count-badge" class="inline-count">0</span></button>
+            </div>
+            <span id="flow-count" class="panel-hint">0 matching</span>
+          </div>
+
+          <div id="pane-live-flows" class="sub-pane">
+            <div class="sub-toolbar">
               <input id="flow-search" class="search-input" type="search" placeholder="Search process, domain, URL, IP, port..." />
               <select id="flow-proto-filter" class="compact-select">
                 <option value="ALL">All Protos</option>
@@ -132,27 +150,85 @@
               </select>
               <label class="chk-label"><input id="flow-active-only" type="checkbox" /> Active &gt; 0</label>
               <label class="chk-label" title="Only flows with an observed URL (HTTPS host via TLS SNI, full path for plaintext HTTP)"><input id="flow-url-only" type="checkbox" /> Has URL</label>
-              <span id="flow-count" class="panel-hint">0 matching</span>
+              <div class="header-tools" style="margin-left:auto;">
+                <button type="button" id="btn-export-flows-csv" class="mini-trace-btn">CSV</button>
+                <button type="button" id="btn-export-flows-json" class="mini-trace-btn">JSON</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th data-sort="process">Process</th>
+                    <th data-sort="target">Target / URL</th>
+                    <th data-sort="proto">Proto</th>
+                    <th data-sort="segment">Segment</th>
+                    <th class="num sorted" data-sort="down">Down/s</th>
+                    <th class="num" data-sort="up">Up/s</th>
+                    <th class="num" data-sort="pps">PPS</th>
+                    <th class="num" data-sort="total">Total</th>
+                    <th class="num" data-sort="rtt">RTT</th>
+                    <th class="num">Route</th>
+                  </tr>
+                </thead>
+                <tbody id="flow-tbody"></tbody>
+              </table>
             </div>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th data-sort="process">Process</th>
-                  <th data-sort="target">Target / URL</th>
-                  <th data-sort="proto">Proto</th>
-                  <th data-sort="segment">Segment</th>
-                  <th class="num sorted" data-sort="down">Down/s</th>
-                  <th class="num" data-sort="up">Up/s</th>
-                  <th class="num" data-sort="pps">PPS</th>
-                  <th class="num" data-sort="total">Total</th>
-                  <th class="num" data-sort="rtt">RTT</th>
-                  <th class="num">Route</th>
-                </tr>
-              </thead>
-              <tbody id="flow-tbody"></tbody>
-            </table>
+
+          <div id="pane-top-sites" class="sub-pane" style="display:none;">
+            <div class="sub-toolbar">
+              <input id="sites-search" class="search-input" type="search" placeholder="Search website, IP, process..." />
+              <span class="panel-hint">Cumulative session heavy-hitters across all processes</span>
+              <div class="header-tools" style="margin-left:auto;">
+                <button type="button" id="btn-export-sites-csv" class="mini-trace-btn">CSV</button>
+                <button type="button" id="btn-export-sites-json" class="mini-trace-btn">JSON</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th data-site-sort="host">Website / IP</th>
+                    <th data-site-sort="process">Top Process</th>
+                    <th data-site-sort="segment">Segment</th>
+                    <th class="num" data-site-sort="down">Down/s</th>
+                    <th class="num" data-site-sort="up">Up/s</th>
+                    <th class="num" data-site-sort="peak">Peak</th>
+                    <th class="num sorted" data-site-sort="total">Session Total</th>
+                    <th class="num" data-site-sort="flows">Flows</th>
+                    <th class="num">Tools</th>
+                  </tr>
+                </thead>
+                <tbody id="sites-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="pane-alerts" class="sub-pane" style="display:none;">
+            <div class="sub-toolbar">
+              <select id="alerts-kind-filter" class="compact-select">
+                <option value="ALL">All Alert Types</option>
+                <option value="EGRESS_SPIKE">Egress Spikes (&gt; 512 KB/s)</option>
+                <option value="HIGH_RTT">High RTT (&gt; 150 ms)</option>
+                <option value="TCP_RST">TCP Reset Flags</option>
+              </select>
+              <span class="panel-hint">Logged automatically to logs/traffic-events.jsonl</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="num">Time</th>
+                    <th>Type</th>
+                    <th>Process</th>
+                    <th>Endpoint</th>
+                    <th>Detail</th>
+                  </tr>
+                </thead>
+                <tbody id="alerts-tbody"></tbody>
+              </table>
+            </div>
           </div>
         </section>
       </div>
@@ -172,6 +248,7 @@
             <option value="ALL">All Tags</option>
             <option value="CAPTURE">CAPTURE</option>
             <option value="SNI">SNI</option>
+            <option value="ALERT">ALERT</option>
             <option value="DIAG">DIAG</option>
             <option value="SERVER">SERVER</option>
             <option value="APP">APP</option>
@@ -191,9 +268,11 @@
     <div class="diag-dialog">
       <div class="diag-header">
         <div class="header-tools">
-          <span class="brand-title">NETWORK DIAGNOSTICS</span>
-          <button type="button" class="pill-btn active" data-diag-tab="tracert">Global Route Tracer (tracert)</button>
-          <button type="button" class="pill-btn" data-diag-tab="probe">URL Connectivity Probe</button>
+          <span class="brand-title">DIAGNOSTICS &amp; AUDIT</span>
+          <button type="button" class="pill-btn active" data-diag-tab="tracert">Global Route Tracer</button>
+          <button type="button" class="pill-btn" data-diag-tab="probe">URL Connectivity</button>
+          <button type="button" class="pill-btn" data-diag-tab="ping">Live Ping &amp; Jitter</button>
+          <button type="button" class="pill-btn" data-diag-tab="audit">Ports &amp; DNS Audit</button>
         </div>
         <button type="button" id="btn-close-diag" class="action-btn">✕ Close</button>
       </div>
@@ -228,6 +307,8 @@
               <option value="HIGH_DELTA">High Link Jump (+10ms+)</option>
               <option value="LOSS">Packet Loss / Filtered</option>
             </select>
+            <button type="button" id="btn-export-hops-csv" class="mini-trace-btn">CSV</button>
+            <button type="button" id="btn-export-hops-json" class="mini-trace-btn">JSON</button>
           </div>
         </div>
 
@@ -290,6 +371,88 @@
             </thead>
             <tbody id="probe-history-tbody"></tbody>
           </table>
+        </div>
+      </div>
+
+      <div id="diag-pane-ping" class="diag-pane" style="display:none;">
+        <div class="diag-toolbar">
+          <input id="ping-target-input" class="search-input wide-input" type="text" placeholder="Add host or IP to monitor (up to 3 simultaneously)..." />
+          <button type="button" id="btn-ping-add" class="action-btn accent-btn">+ Monitor Host</button>
+          <button type="button" id="btn-ping-start" class="action-btn">▶ Start (1 Hz)</button>
+          <button type="button" id="btn-ping-stop" class="action-btn" disabled>⏸ Stop</button>
+          <button type="button" id="btn-ping-clear" class="action-btn">Reset Stats</button>
+        </div>
+        <div id="ping-cards-row" class="ping-cards-row"></div>
+        <div class="ping-chart-box">
+          <canvas id="ping-chart-canvas"></canvas>
+        </div>
+      </div>
+
+      <div id="diag-pane-audit" class="diag-pane" style="display:none;">
+        <div class="diag-toolbar">
+          <button type="button" id="btn-audit-refresh" class="action-btn accent-btn">⟳ Refresh Audit</button>
+          <span class="panel-hint">Live Windows listening sockets &amp; local DNS resolver cache</span>
+        </div>
+        <div class="audit-split">
+          <section class="panel">
+            <div class="panel-header">
+              <span>LISTENING PORTS (<span id="audit-ports-count">0</span>)</span>
+              <div class="header-tools">
+                <input id="audit-ports-search" class="search-input compact-search" type="search" placeholder="Port, process..." />
+                <select id="audit-ports-filter" class="compact-select">
+                  <option value="ALL">All</option>
+                  <option value="LAN_EXPOSED">LAN Exposed</option>
+                  <option value="LOOPBACK">Loopback</option>
+                  <option value="TCP">TCP</option>
+                  <option value="UDP">UDP</option>
+                </select>
+                <button type="button" id="btn-export-ports-csv" class="mini-trace-btn">CSV</button>
+                <button type="button" id="btn-export-ports-json" class="mini-trace-btn">JSON</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="num sorted" data-port-sort="port">Port</th>
+                    <th data-port-sort="protocol">Proto</th>
+                    <th data-port-sort="bind">Bind</th>
+                    <th data-port-sort="exposure">Exposure</th>
+                    <th data-port-sort="process">Process</th>
+                  </tr>
+                </thead>
+                <tbody id="audit-ports-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <span>WINDOWS DNS CACHE (<span id="audit-dns-count">0</span>)</span>
+              <div class="header-tools">
+                <input id="audit-dns-search" class="search-input compact-search" type="search" placeholder="Search domain..." />
+                <select id="audit-dns-type" class="compact-select">
+                  <option value="ALL">All Types</option>
+                  <option value="A">A</option>
+                  <option value="AAAA">AAAA</option>
+                  <option value="CNAME">CNAME</option>
+                  <option value="HTTPS">HTTPS</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Cached Domain</th>
+                    <th>Type</th>
+                    <th class="num">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="audit-dns-tbody"></tbody>
+              </table>
+            </div>
+          </section>
         </div>
       </div>
     </div>

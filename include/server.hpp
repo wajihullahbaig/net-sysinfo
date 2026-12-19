@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -22,6 +23,10 @@ public:
     void stop();
     void broadcast_tick(std::string_view json_payload);
 
+    void set_active_ip(uint32_t ipv4_host_order) noexcept { active_ip_.store(ipv4_host_order); }
+    void set_control_handlers(std::function<bool(uint32_t)> on_switch_adapter,
+                              std::function<void()> on_elevate_exit);
+
     uint16_t bound_port() const noexcept { return bound_port_; }
     size_t client_count() const;
 
@@ -34,6 +39,9 @@ private:
     uint16_t bound_port_ = 0;
     std::atomic<bool> stop_requested_{false};
     std::atomic<int> active_diag_workers_{0};
+    std::atomic<uint32_t> active_ip_{0};
+    std::function<bool(uint32_t)> on_switch_adapter_;
+    std::function<void()> on_elevate_exit_;
     std::thread accept_thread_;
 
     mutable std::mutex clients_mutex_;

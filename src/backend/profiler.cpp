@@ -341,11 +341,152 @@ ProfileTick FlowProfiler::build_tick(CaptureMode mode, uint32_t local_ip, const 
     });
 
     tick.clusters = build_activity_clusters(tick.flows);
+    tick.top_endpoints = rollup_top_endpoints(tick.flows, dt_sec, now_ms);
+    evaluate_alerts(tick.flows, now_ms);
+    tick.alerts.assign(recent_alerts_.begin(), recent_alerts_.end());
     tick.active_flows = static_cast<uint32_t>(tick.flows.size());
     tick.active_clusters = static_cast<uint32_t>(tick.clusters.size());
     tick.active_processes = static_cast<uint32_t>(unique_pids.size());
     tick.recent_logs = logger::snapshot_recent(40);
     return tick;
+}
+
+std::vector<EndpointSummary> FlowProfiler::rollup_top_endpoints(
+    const std::vector<FlowSnapshot>& flows, double dt_sec, uint64_t now_ms) {
+    struct LiveEp {
+        std::string remote_ip;
+        std::string url;
+        std::string top_process;
+        uint64_t top_proc_bps = 0;
+        TrafficSegment segment = TrafficSegment::ControlSignaling;
+        uint64_t bps_in = 0;
+        uint64_t bps_out = 0;
+        uint32_t pps = 0;
+        uint32_t flow_count = 0;
+        std::unordered_set<std::string> procs;
+    };
+
+    std::unordered_map<std::string, LiveEp> live;
+    for (const auto& f : flows) {
+        const std::string host = !f.domain.empty() ? f.domain : format_ipv4_host(f.key.remote_ip);
+        auto& ep = live[host];
+        if (ep.remote_ip.empty()) ep.remote_ip = format_ipv4_host(f.key.remote_ip);
+        if (ep.url.empty() && !f.url.empty()) ep.url = f.url;
+        ep.bps_in += f.bytes_in_per_sec;
+        ep.bps_out += f.bytes_out_per_sec;
+        ep.pps += f.packets_per_sec;
+        ep.flow_count += 1;
+        ep.procs.insert(f.process_name);
+
+        const uint64_t f_bps = f.bytes_in_per_sec + f.bytes_out_per_sec;
+        if (ep.top_process.empty() || f_bps >= ep.top_proc_bps) {
+            ep.top_process = f.process_name;
+            ep.top_proc_bps = f_bps;
+            ep.segment = f.segment;
+        }
+    }
+
+    if (endpoint_history_.size() > 512) {
+        for (auto it = endpoint_history_.begin(); it != endpoint_history_.end();) {
+            if (now_ms > it->second.last_seen_ms + 300000ULL && it->second.session_bytes < 65536) {
+                it = endpoint_history_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    for (const auto& [host, ep] : live) {
+        auto& hist = endpoint_history_[host];
+        hist.remote_ip = ep.remote_ip;
+        if (!ep.url.empty()) hist.url = ep.url;
+        hist.top_process = ep.top_process;
+        hist.dominant_segment = ep.segment;
+        hist.last_seen_ms = now_ms;
+        const uint64_t live_bps = ep.bps_in + ep.bps_out;
+        hist.peak_bps = std::max(hist.peak_bps, live_bps);
+        hist.session_bytes += static_cast<uint64_t>(live_bps * dt_sec);
+    }
+
+    std::vector<EndpointSummary> out;
+    out.reserve(endpoint_history_.size());
+    for (const auto& [host, hist] : endpoint_history_) {
+        EndpointSummary s;
+        s.host = host;
+        s.remote_ip = hist.remote_ip;
+        s.url = hist.url;
+        s.top_process = hist.top_process;
+        s.dominant_segment = hist.dominant_segment;
+        s.peak_bps = hist.peak_bps;
+        s.total_bytes = hist.session_bytes;
+        const auto lit = live.find(host);
+        if (lit != live.end()) {
+            s.bytes_in_per_sec = lit->second.bps_in;
+            s.bytes_out_per_sec = lit->second.bps_out;
+            s.packets_per_sec = lit->second.pps;
+            s.flow_count = lit->second.flow_count;
+            s.process_count = static_cast<uint32_t>(lit->second.procs.size());
+        }
+        out.push_back(std::move(s));
+    }
+
+    std::sort(out.begin(), out.end(), [](const EndpointSummary& a, const EndpointSummary& b) {
+        const uint64_t la = a.bytes_in_per_sec + a.bytes_out_per_sec;
+        const uint64_t lb = b.bytes_in_per_sec + b.bytes_out_per_sec;
+        if (la != lb) return la > lb;
+        if (a.total_bytes != b.total_bytes) return a.total_bytes > b.total_bytes;
+        return a.peak_bps > b.peak_bps;
+    });
+    if (out.size() > 45) out.resize(45);
+    return out;
+}
+
+void FlowProfiler::push_alert(uint64_t now_ms, std::string_view kind, std::string_view severity,
+                              std::string_view proc, std::string_view endpoint, std::string_view detail) {
+    const std::string cool_key = std::string(kind) + "|" + std::string(endpoint);
+    const auto it = alert_cooldowns_.find(cool_key);
+    if (it != alert_cooldowns_.end() && now_ms - it->second < 15000ULL) {
+        return;
+    }
+    alert_cooldowns_[cool_key] = now_ms;
+
+    TrafficAlert a{
+        .seq = ++next_alert_seq_,
+        .timestamp_ms = logger::now_epoch_ms(),
+        .kind = std::string(kind),
+        .severity = std::string(severity),
+        .process_name = std::string(proc),
+        .endpoint = std::string(endpoint),
+        .detail = std::string(detail)
+    };
+    recent_alerts_.push_back(a);
+    if (recent_alerts_.size() > 30) recent_alerts_.pop_front();
+
+    logger::warn("ALERT", a.kind + " · " + a.process_name + " -> " + a.endpoint + " (" + a.detail + ")");
+    const std::string jsonl =
+        "{\"ts\":" + std::to_string(a.timestamp_ms) +
+        ",\"event\":\"alert\",\"kind\":\"" + json_escape(a.kind) +
+        "\",\"process\":\"" + json_escape(a.process_name) +
+        "\",\"endpoint\":\"" + json_escape(a.endpoint) +
+        "\",\"detail\":\"" + json_escape(a.detail) + "\"}";
+    logger::write_jsonl(jsonl);
+}
+
+void FlowProfiler::evaluate_alerts(const std::vector<FlowSnapshot>& flows, uint64_t now_ms) {
+    for (const auto& f : flows) {
+        const std::string ep = !f.domain.empty() ? f.domain : format_ipv4_host(f.key.remote_ip);
+        if (f.bytes_out_per_sec >= cfg_.egress_alert_bps) {
+            push_alert(now_ms, "EGRESS_SPIKE", "WARN", f.process_name, ep,
+                       "Upload " + std::to_string(f.bytes_out_per_sec / 1024) + " KB/s");
+        }
+        if (f.rtt_ms >= cfg_.high_rtt_alert_ms) {
+            push_alert(now_ms, "HIGH_RTT", "WARN", f.process_name, ep,
+                       "Kernel RTT " + std::to_string(f.rtt_ms) + " ms");
+        }
+        if ((f.tcp_flags_seen & kTcpFlagRst) != 0) {
+            push_alert(now_ms, "TCP_RST", "INFO", f.process_name, ep, "TCP Reset flag observed");
+        }
+    }
 }
 
 } // namespace netprof
