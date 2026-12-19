@@ -1,0 +1,52 @@
+# Build outputs
+build/
+dist/
+out/
+Debug/
+Release/
+x64/
+Win32/
+
+# Compiled binaries & MSVC artifacts
+*.exe
+*.dll
+*.lib
+*.exp
+*.obj
+*.o
+*.pdb
+*.ilk
+*.ipdb
+*.iobj
+*.pch
+*.idb
+*.tlog
+*.lastbuildstate
+
+# Visual Studio & Editor directories
+.vs/
+*.VC.db
+*.VC.VC.opendb
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Runtime logs & telemetry captures
+logs/
+*.log
+*.jsonl
+*.pcap
+*.pcapng
+
+# Dependencies (fetched locally)
+node_modules/
+third_party/
+npm-debug.log*
+
+# OS & environment files
+Thumbs.db
+Desktop.ini
+.DS_Store
+.env
+.env.*

@@ -1,0 +1,45 @@
+# net-sysinfo (`net-profiler.exe`)
+
+A lightweight, self-contained realtime Windows network traffic profiler and activity-cluster visualizer built with **C++20** (`MSVC` + `spdlog` + Win32 `Winsock2` / `iphlpapi`) and **strict TypeScript** (60 FPS HTML5 Canvas 2D + SSE telemetry HUD), compiled into a **single standalone executable**.
+
+## Highlights
+
+- **Zero Drivers Required:** Uses Windows raw sockets (`SIO_RCVALL`) when run as Administrator to inspect IPv4/TCP/UDP/ICMP headers, TCP flags, packet lengths, DNS queries, and TLS ClientHello SNI hostnames — with automatic unprivileged `iphlpapi` fallback when run as a standard user.
+- **Process & Kernel Telemetry:** Maps active flows to owning `PID` and `.exe` process names (`GetExtendedTcpTable` / `GetExtendedUdpTable`) and reads kernel TCP RTT (`GetPerTcpConnectionEStats`).
+- **Behavioral Activity Clustering & Drill-Down Tree:** Automatically segments live flows into `STREAMING_BULK`, `WEB_API_BURST`, `INTERACTIVE_REALTIME`, and `CONTROL_SIGNALING` across a spacious, zero-overlap Process Map; click any process node to open its interactive `Segment -> Target Cluster -> Socket Flow` tree, and tune snapshot speed anytime with the **UI Refresh Cadence Dial** (`0.25s..10s`, default `2.0s`).
+- **Structured `spdlog` Logging:** Multi-sink logging to console, rotating `logs/net-profiler.log`, structured `logs/traffic-events.jsonl`, and an interactive live log drawer inside the UI.
+
+## Build
+
+Requires Visual Studio (MSVC C++20 + Windows 10/11 SDK), Git, and Node.js:
+
+```bat
+git clone --depth 1 --branch v1.15.1 https://github.com/gabime/spdlog.git third_party/spdlog
+npm install
+build.cmd
+```
+
+This compiles `src/frontend/*.ts`, embeds the single-page UI into `build/generated/embedded_ui.hpp`, and builds standalone `net-profiler.exe`.
+
+## Run
+
+- **Full Packet-Level Mode (Recommended):** Run `net-profiler.exe` from an **Administrator** terminal (or right-click → *Run as administrator*) to enable `SIO_RCVALL` raw packet capture, TCP flag inspection, and passive DNS/TLS-SNI hostname discovery.
+- **Standard User Mode:** Run `net-profiler.exe` directly without elevation; it automatically falls back to Win32 `iphlpapi` socket tables, unicast PTR reverse-DNS, and live NIC counters.
+
+### CLI Options
+
+```text
+net-profiler.exe [--port 7890] [--ip <A.B.C.D>] [--log-dir logs] [--no-window] [--duration <sec>]
+```
+
+- `--port <N>`: Loopback HTTP/SSE port on `127.0.0.1` (default `7890`).
+- `--ip <A.B.C.D>`: Explicit local IPv4 interface to bind for raw packet capture (auto-detected by default).
+- `--log-dir <path>`: Directory for rotating `net-profiler.log` and `traffic-events.jsonl` (default `logs`).
+- `--no-window`: Serve on `http://127.0.0.1:<port>` without auto-launching a frameless Edge app window.
+- `--duration <sec>`: Automatically exit cleanly after `<sec>` seconds (`0` = run until `Ctrl+C`).
+
+## Architecture & Contracts
+
+- [design.md](design.md) — Module boundaries, threading model, and segmentation rules.
+- [DATA_CONTRACT.md](DATA_CONTRACT.md) — Internal structs, 4 Hz SSE JSON schema, and JSONL event schema.
+- [AEGNTS.md](AEGNTS.md) — Engineering principles and repository guardrails.

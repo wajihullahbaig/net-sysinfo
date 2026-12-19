@@ -1,0 +1,42 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace netprof {
+
+class HttpSseServer {
+public:
+    HttpSseServer() = default;
+    ~HttpSseServer();
+
+    HttpSseServer(const HttpSseServer&) = delete;
+    HttpSseServer& operator=(const HttpSseServer&) = delete;
+
+    bool start(uint16_t preferred_port);
+    void stop();
+    void broadcast_tick(std::string_view json_payload);
+
+    uint16_t bound_port() const noexcept { return bound_port_; }
+    size_t client_count() const;
+
+private:
+    void accept_loop();
+    void handle_client(uintptr_t client_sock);
+
+    uintptr_t listen_socket_ = ~static_cast<uintptr_t>(0);
+    uint16_t bound_port_ = 0;
+    std::atomic<bool> stop_requested_{false};
+    std::thread accept_thread_;
+
+    mutable std::mutex clients_mutex_;
+    std::vector<uintptr_t> sse_clients_;
+    std::string latest_json_ = "{}";
+};
+
+} // namespace netprof

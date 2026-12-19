@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>net-sysinfo · Realtime Network Traffic Profiler</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <span id="live-dot" class="status-dot live"></span>
+        <span class="brand-title">NET-SYSINFO</span>
+        <span class="brand-sub">WINDOWS TRAFFIC PROFILER</span>
+        <span id="capture-badge" class="badge badge-raw">INITIALIZING</span>
+        <span class="meta-chip">NIC <b id="hdr-ip">0.0.0.0</b></span>
+        <span class="meta-chip">UP <b id="hdr-uptime">00:00</b></span>
+      </div>
+
+      <div class="controls-group">
+        <div class="seg-filters">
+          <button type="button" class="pill-btn active" data-segment="ALL">All</button>
+          <button type="button" class="pill-btn" data-segment="STREAMING_BULK">Bulk</button>
+          <button type="button" class="pill-btn" data-segment="WEB_API_BURST">Web/API</button>
+          <button type="button" class="pill-btn" data-segment="INTERACTIVE_REALTIME">Realtime</button>
+          <button type="button" class="pill-btn" data-segment="CONTROL_SIGNALING">Control</button>
+        </div>
+
+        <input id="flow-search" class="search-input" type="search" placeholder="Filter process, domain, IP..." />
+
+        <div class="refresh-dial" title="Control UI snapshot refresh speed (0.25s to 10s)">
+          <svg class="dial-ring" viewBox="0 0 22 22">
+            <circle class="dial-track" cx="11" cy="11" r="8"></circle>
+            <circle id="dial-progress" class="dial-progress" cx="11" cy="11" r="8"></circle>
+          </svg>
+          <span class="dial-caption">Cadence</span>
+          <input id="refresh-slider" class="dial-slider" type="range" min="0" max="6" step="1" value="3" />
+          <span id="refresh-label" class="dial-value">2.0s</span>
+          <button type="button" id="btn-refresh-now" class="icon-btn" title="Refresh UI snapshot now">⟳</button>
+        </div>
+
+        <button type="button" id="btn-pause" class="action-btn">⏸ Pause</button>
+      </div>
+    </header>
+
+    <section class="kpi-strip">
+      <div class="kpi-card">
+        <span class="kpi-label">Ingress Throughput</span>
+        <span id="kpi-in-rate" class="kpi-value steel">0 B/s</span>
+        <span id="kpi-in-pps" class="kpi-sub">0 pkt/s inbound</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Egress Throughput</span>
+        <span id="kpi-out-rate" class="kpi-value copper">0 B/s</span>
+        <span id="kpi-out-pps" class="kpi-sub">0 pkt/s outbound</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Activity Clusters</span>
+        <span id="kpi-clusters" class="kpi-value">0</span>
+        <span id="kpi-clusters-sub" class="kpi-sub">Grouping active endpoints</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Flows / Processes</span>
+        <span id="kpi-flows" class="kpi-value">0 / 0</span>
+        <span class="kpi-sub">15s sliding activity window</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Behavioral Segment Share</span>
+        <div id="segment-bar" class="seg-bar"></div>
+        <div id="segment-legend" class="seg-legend"></div>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <section class="panel">
+        <div class="panel-header">
+          <span>ACTIVITY CLUSTERS &amp; PROCESS TREE</span>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span id="selection-pill" class="selection-pill"></span>
+            <span class="panel-hint">Click any process node to explore its endpoint tree</span>
+          </div>
+        </div>
+        <div class="cluster-stage">
+          <canvas id="cluster-canvas"></canvas>
+          <div id="cluster-tooltip" class="cluster-tooltip"></div>
+          <div id="cluster-tree-overlay" class="cluster-tree-overlay"></div>
+        </div>
+      </section>
+
+      <div class="right-column">
+        <div class="charts-row">
+          <section class="panel">
+            <div class="panel-header">
+              <span>60S THROUGHPUT TIMELINE</span>
+            </div>
+            <canvas id="wave-canvas" class="chart-canvas"></canvas>
+          </section>
+          <section class="panel">
+            <div class="panel-header">
+              <span>PACKET SIZE PROFILE</span>
+            </div>
+            <canvas id="hist-canvas" class="chart-canvas"></canvas>
+          </section>
+        </div>
+
+        <section class="panel" style="flex:1;">
+          <div class="panel-header">
+            <span>DEEP FLOW INSPECTOR</span>
+            <span id="flow-count" class="panel-hint">0 shown</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-sort="process">Process</th>
+                  <th>Target Endpoint</th>
+                  <th>Proto</th>
+                  <th>Segment</th>
+                  <th class="num sorted" data-sort="throughput">Down/s</th>
+                  <th class="num" data-sort="throughput">Up/s</th>
+                  <th class="num" data-sort="total">PPS · Total · RTT</th>
+                </tr>
+              </thead>
+              <tbody id="flow-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer id="log-drawer" class="log-drawer">
+      <div class="log-drawer-bar">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <button type="button" id="btn-toggle-logs" class="action-btn">
+            spdlog Stream (<span id="log-count-badge">0</span>)
+          </button>
+          <span class="panel-hint">logs/net-profiler.log · logs/traffic-events.jsonl</span>
+        </div>
+        <select id="log-level-select" class="action-btn">
+          <option value="ALL">All Levels</option>
+          <option value="WARN">Warn &amp; Error</option>
+        </select>
+      </div>
+      <div id="log-entries" class="log-entries"></div>
+    </footer>
+  </div>
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "net-sysinfo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Realtime lightweight Windows network traffic profiler and visualizer",
+  "scripts": {
+    "build:ui": "tsc -p tsconfig.json && node tools/embed_ui.js"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
+  }
+}
