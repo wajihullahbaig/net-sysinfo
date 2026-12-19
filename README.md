@@ -2,6 +2,8 @@
 
 A lightweight, self-contained realtime Windows network traffic profiler and activity-cluster visualizer built with **C++20** (`MSVC` + `spdlog` + Win32 `Winsock2` / `iphlpapi`) and **strict TypeScript** (60 FPS HTML5 Canvas 2D + SSE telemetry HUD), compiled into a **single standalone executable**.
 
+![Net-Profiler](net-profiler.png)
+
 ## Highlights
 
 - **Zero Drivers Required:** Uses Windows raw sockets (`SIO_RCVALL`) when run as Administrator to inspect IPv4/TCP/UDP/ICMP headers, TCP flags, packet lengths, DNS queries, and TLS ClientHello SNI hostnames — with automatic unprivileged `iphlpapi` fallback when run as a standard user.
@@ -26,7 +28,7 @@ This compiles `src/frontend/*.ts`, embeds the single-page UI into `build/generat
 
 ## Run
 
-- **Full Packet-Level Mode (Recommended):** Run `net-profiler.exe` from an **Administrator** terminal (or right-click → *Run as administrator*) to enable `SIO_RCVALL` raw packet capture, TCP flag inspection, and passive DNS/TLS-SNI hostname discovery.
+- **Full Packet-Level Mode (Recommended):** Run `net-profiler.exe` from an **Administrator** terminal (or right-click → _Run as administrator_) to enable `SIO_RCVALL` raw packet capture, TCP flag inspection, and passive DNS/TLS-SNI hostname discovery.
 - **Standard User Mode:** Run `net-profiler.exe` directly without elevation; it automatically falls back to Win32 `iphlpapi` socket tables, unicast PTR reverse-DNS, and live NIC counters.
 
 ### CLI Options
