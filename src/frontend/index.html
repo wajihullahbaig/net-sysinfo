@@ -123,7 +123,7 @@
           <div class="panel-header flow-header-bar">
             <span>DEEP FLOW INSPECTOR</span>
             <div class="header-tools">
-              <input id="flow-search" class="search-input" type="search" placeholder="Search process, domain, IP, port..." />
+              <input id="flow-search" class="search-input" type="search" placeholder="Search process, domain, URL, IP, port..." />
               <select id="flow-proto-filter" class="compact-select">
                 <option value="ALL">All Protos</option>
                 <option value="TCP">TCP</option>
@@ -131,6 +131,7 @@
                 <option value="ICMP">ICMP</option>
               </select>
               <label class="chk-label"><input id="flow-active-only" type="checkbox" /> Active &gt; 0</label>
+              <label class="chk-label" title="Only flows with an observed URL (HTTPS host via TLS SNI, full path for plaintext HTTP)"><input id="flow-url-only" type="checkbox" /> Has URL</label>
               <span id="flow-count" class="panel-hint">0 matching</span>
             </div>
           </div>
@@ -139,7 +140,7 @@
               <thead>
                 <tr>
                   <th data-sort="process">Process</th>
-                  <th data-sort="target">Target Endpoint</th>
+                  <th data-sort="target">Target / URL</th>
                   <th data-sort="proto">Proto</th>
                   <th data-sort="segment">Segment</th>
                   <th class="num sorted" data-sort="down">Down/s</th>

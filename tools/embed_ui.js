@@ -19,6 +19,7 @@ const moduleOrder = [
   "canvas_timeline.js",
   "world_map_data.js",
   "world_map.js",
+  "url_probe_tab.js",
   "diagnostics_panel.js",
   "inspector.js",
   "log_drawer.js",

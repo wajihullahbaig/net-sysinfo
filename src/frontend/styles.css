@@ -387,3 +387,29 @@ td.num {
 .muted-col { opacity: 0.32; }
 .meta-val { color: var(--text-secondary); font-size: 0.8rem !important; }
 .empty-cell { text-align: center; padding: 1.8rem; font-size: 0.88rem; color: var(--text-muted); }
+
+.flow-url {
+  display: block;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: none;
+  padding: 0;
+  margin-top: 1px;
+  font-family: Consolas, monospace;
+  font-size: 0.76rem;
+  color: #9db8d6;
+  text-align: left;
+  cursor: pointer;
+}
+.flow-url:hover {
+  color: #d3e3f2;
+  text-decoration: underline;
+}
+.leaf-url {
+  display: inline-block;
+  max-width: 22rem;
+  margin-top: 0;
+}

@@ -8,9 +8,11 @@
 #include <ws2tcpip.h>
 #include <mstcpip.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace netprof {
@@ -115,6 +117,61 @@ void extract_tls_sni(const uint8_t* app, size_t app_len, char* out, size_t out_c
     }
 }
 
+// Only plaintext HTTP exposes a request path; HTTPS paths stay encrypted inside TLS.
+void extract_http_request(const uint8_t* app, size_t app_len, PacketSample& out) noexcept {
+    static constexpr std::string_view kMethods[] = {
+        "GET ", "POST ", "PUT ", "HEAD ", "DELETE ", "PATCH ", "OPTIONS "};
+    const std::string_view text(reinterpret_cast<const char*>(app), app_len);
+
+    size_t path_start = std::string_view::npos;
+    for (const auto method : kMethods) {
+        if (text.starts_with(method)) {
+            path_start = method.size();
+            break;
+        }
+    }
+    if (path_start == std::string_view::npos || path_start >= text.size() || text[path_start] != '/') {
+        return;
+    }
+    const size_t path_end = text.find_first_of(" \r\n", path_start);
+    if (path_end == std::string_view::npos) {
+        return;
+    }
+
+    const size_t path_len = std::min(path_end - path_start, sizeof(out.http_path) - 1);
+    for (size_t i = 0; i < path_len; ++i) {
+        const auto ch = static_cast<unsigned char>(text[path_start + i]);
+        if (ch < 0x21 || ch > 0x7E) {
+            out.http_path[0] = '\0';
+            return;
+        }
+        out.http_path[i] = static_cast<char>(ch);
+    }
+    out.http_path[path_len] = '\0';
+
+    size_t host_pos = text.find("\r\nHost:", path_end);
+    if (host_pos == std::string_view::npos) {
+        host_pos = text.find("\r\nhost:", path_end);
+    }
+    if (host_pos == std::string_view::npos) {
+        return;
+    }
+    size_t h = host_pos + 7;
+    while (h < text.size() && text[h] == ' ') ++h;
+    size_t w = 0;
+    while (h < text.size() && w + 1 < sizeof(out.hostname)) {
+        const auto ch = static_cast<uint8_t>(text[h]);
+        if (ch == '\r' || ch == ':') break;
+        if (!is_valid_host_char(ch)) {
+            out.hostname[0] = '\0';
+            return;
+        }
+        out.hostname[w++] = static_cast<char>(std::tolower(ch));
+        ++h;
+    }
+    out.hostname[w] = '\0';
+}
+
 bool parse_ipv4_packet(const uint8_t* buf, size_t len, uint32_t bound_ip, PacketSample& out) noexcept {
     if (len < 20 || (buf[0] >> 4) != 4) {
         return false;
@@ -150,7 +207,12 @@ bool parse_ipv4_packet(const uint8_t* buf, size_t len, uint32_t bound_ip, Packet
 
         const size_t tcp_hdr_len = static_cast<size_t>((l4[12] >> 4) & 0x0FU) * 4U;
         if (tcp_hdr_len >= 20 && tcp_hdr_len < l4_len) {
-            extract_tls_sni(l4 + tcp_hdr_len, l4_len - tcp_hdr_len, out.hostname, sizeof(out.hostname));
+            const uint8_t* app = l4 + tcp_hdr_len;
+            const size_t app_len = l4_len - tcp_hdr_len;
+            extract_tls_sni(app, app_len, out.hostname, sizeof(out.hostname));
+            if (out.hostname[0] == '\0' && outbound) {
+                extract_http_request(app, app_len, out);
+            }
         }
     } else if (out.key.protocol == IPPROTO_UDP && l4_len >= 8) {
         const uint16_t src_port = read_be16(l4);

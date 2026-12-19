@@ -84,6 +84,33 @@ std::string compute_target_group(std::string_view domain, uint32_t remote_ip) {
     return std::string(domain);
 }
 
+// wire_host must come from TLS SNI or an HTTP Host header; PTR names are router/CDN labels, not site URLs.
+std::string compute_flow_url(const FlowKey& key, std::string_view wire_host, std::string_view http_path) {
+    const bool is_tcp = key.protocol == 6;
+    const bool is_quic = key.protocol == 17 && key.remote_port == 443;
+    if (!is_tcp && !is_quic) {
+        return {};
+    }
+
+    if (is_tcp && !http_path.empty()) {
+        const std::string host = wire_host.empty() ? format_ipv4_host(key.remote_ip) : std::string(wire_host);
+        const std::string port = key.remote_port == 80 ? "" : ":" + std::to_string(key.remote_port);
+        return "http://" + host + port + std::string(http_path);
+    }
+    if (wire_host.empty()) {
+        return {};
+    }
+
+    const std::string host(wire_host);
+    switch (key.remote_port) {
+        case 443:  return "https://" + host;
+        case 80:   return "http://" + host;
+        case 8443: return "https://" + host + ":8443";
+        case 8080: return "http://" + host + ":8080";
+        default:   return {};
+    }
+}
+
 std::vector<ClusterNode> build_activity_clusters(const std::vector<FlowSnapshot>& flows) {
     std::unordered_map<std::string, ClusterAccumulator> groups;
     groups.reserve(flows.size());
@@ -215,6 +242,7 @@ std::string serialize_tick_json(const ProfileTick& tick) {
              "\",\"domain\":\"" + json_escape(f.domain.empty() ? f.target_group : f.domain) +
              "\",\"processName\":\"" + json_escape(f.process_name) +
              "\",\"segment\":\"" + segment_to_string(f.segment) +
+             "\",\"url\":\"" + json_escape(f.url) +
              "\",\"tcpFlags\":\"" + format_tcp_flags(f.tcp_flags_seen) + "\",";
         std::snprintf(num, sizeof(num),
                       "\"localPort\":%u,\"remotePort\":%u,\"pid\":%u,"

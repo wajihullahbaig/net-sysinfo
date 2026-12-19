@@ -74,6 +74,7 @@ struct PacketSample {
     uint8_t ttl = 0;
     bool is_outbound = false;
     char hostname[128]{};
+    char http_path[192]{};
 };
 
 struct ProcessSocketRecord {
@@ -94,6 +95,7 @@ struct FlowSnapshot {
     std::string process_name;
     std::string domain;
     std::string target_group;
+    std::string url;
     TrafficSegment segment = TrafficSegment::ControlSignaling;
     uint64_t bytes_in_per_sec = 0;
     uint64_t bytes_out_per_sec = 0;

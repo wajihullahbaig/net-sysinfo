@@ -25,10 +25,16 @@ const SEGMENTS_ORDER: readonly TrafficSegment[] = [
 export class InspectorView {
   private readonly store: ProfilerStore;
   private readonly onTraceTarget: (target: string) => void;
+  private readonly onProbeUrl: (url: string) => void;
 
-  public constructor(store: ProfilerStore, onTraceTarget: (target: string) => void) {
+  public constructor(
+    store: ProfilerStore,
+    onTraceTarget: (target: string) => void,
+    onProbeUrl: (url: string) => void
+  ) {
     this.store = store;
     this.onTraceTarget = onTraceTarget;
+    this.onProbeUrl = onProbeUrl;
     this.bindTableActions();
   }
 
@@ -185,11 +191,14 @@ export class InspectorView {
         const endpointSub = `${escapeHtml(f.remoteIp)}:${f.remotePort}`;
         const flags = f.tcpFlags ? ` <span class="tcp-flags">${escapeHtml(f.tcpFlags)}</span>` : "";
         const rtt = f.rttMs > 0 ? `${f.rttMs} ms` : "—";
+        const urlLine = f.url
+          ? `<button type="button" class="flow-url" data-probe-url="${escapeHtml(f.url)}" title="Test connectivity: ${escapeHtml(f.url)}">${escapeHtml(f.url)}</button>`
+          : "";
 
         return (
           `<tr>` +
           `<td><span class="proc-name">${escapeHtml(f.processName)}</span><span class="proc-pid">${f.pid || ""}</span></td>` +
-          `<td><div class="target-host" title="${escapeHtml(rawDomain)}">${escapeHtml(rawDomain)}</div><div class="target-ip">${endpointSub}</div></td>` +
+          `<td><div class="target-host" title="${escapeHtml(rawDomain)}">${escapeHtml(rawDomain)}</div><div class="target-ip">${endpointSub}</div>${urlLine}</td>` +
           `<td><span class="proto-tag">${escapeHtml(f.protocol)}</span>${flags}</td>` +
           `<td><span class="seg-badge" style="color:${seg.color};border-color:${seg.glow};background:${seg.glow}">${seg.shortLabel}</span></td>` +
           `<td class="num down-val${downMuted}">${formatRate(f.bytesInPerSec)}</td>` +
@@ -206,7 +215,13 @@ export class InspectorView {
 
   private bindTableActions(): void {
     document.getElementById("flow-tbody")?.addEventListener("click", (ev: MouseEvent) => {
-      const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-flow-trace]");
+      const target = ev.target as HTMLElement | null;
+      const urlBtn = target?.closest<HTMLElement>("[data-probe-url]");
+      if (urlBtn?.dataset["probeUrl"]) {
+        this.onProbeUrl(urlBtn.dataset["probeUrl"]);
+        return;
+      }
+      const btn = target?.closest<HTMLElement>("[data-flow-trace]");
       if (btn?.dataset["flowTrace"]) {
         this.onTraceTarget(btn.dataset["flowTrace"]);
       }

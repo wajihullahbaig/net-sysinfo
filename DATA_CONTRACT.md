@@ -13,11 +13,19 @@ This document specifies all internal and external data structures flowing from W
    - `tcp_flags` (`uint8_t`): Bitmask of `FIN (0x01)`, `SYN (0x02)`, `RST (0x04)`, `PSH (0x08)`, `ACK (0x10)`.
    - `ttl` (`uint8_t`): IPv4 Time-To-Live.
    - `is_outbound` (`bool`): `true` when packet source IP matches the bound local interface.
-   - `hostname` (`char[128]`): Extracted DNS query name or TLS ClientHello SNI domain when present; empty string otherwise.
+   - `hostname` (`char[128]`): Extracted DNS query name, TLS ClientHello SNI domain, or plaintext HTTP `Host` header when present; empty string otherwise.
+   - `http_path` (`char[192]`): Request path from an outbound plaintext HTTP request line (`GET /path HTTP/1.1`), truncated to 191 bytes; empty otherwise. Held in memory only, never written to disk logs.
 
 2. **Hostname Resolution Cache**
    - DNS queries/responses and TLS SNI domains observed on wire populate an in-memory IP-to-domain map so subsequent packets on the same remote IP automatically inherit the resolved domain name, supplemented by non-blocking unicast PTR reverse-DNS (`DnsQuery_A`).
    - When no domain name has been observed for a remote IPv4 `A.B.C.D`, `target_group` falls back to its `/24` network prefix (`A.B.C.0/24`), or `[ipv6]` for active IPv6 TCP sockets enumerated via `iphlpapi`.
+   - DNS-port packets (`53`, `5353`) carry the *queried* name while the remote IP is the resolver, so they never mark an IP as wire-named.
+
+3. **Flow URL (`FlowSnapshot.url`)**
+   - Only built from **wire-observed** names (TLS SNI or HTTP `Host`); PTR reverse-DNS names are never turned into URLs.
+   - Plaintext HTTP with an observed request path: `http://<host>[:port]/<path>`.
+   - HTTPS (TCP `443`/`8443`) or QUIC (UDP `443`): `https://<sni-host>` — paths are encrypted and cannot be observed.
+   - Empty string when no wire-observed name exists (always the case in `IPHLPAPI_FALLBACK` mode, which has no packet payload access).
 
 ---
 
@@ -83,7 +91,8 @@ This document specifies all internal and external data structures flowing from W
       "meanPacketBytes": 1378,
       "rttMs": 18,
       "ttl": 57,
-      "tcpFlags": "PA"
+      "tcpFlags": "PA",
+      "url": "https://rr3---sn-4g5ednly.googlevideo.com"
     }
   ],
   "recentLogs": [

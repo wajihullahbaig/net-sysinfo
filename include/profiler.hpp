@@ -43,7 +43,9 @@ private:
         uint64_t prev_kernel_in = 0;
         uint64_t prev_kernel_out = 0;
         bool has_prev_kernel = false;
+        bool domain_from_wire = false;
         std::string domain;
+        std::string http_path;
     };
 
     void enqueue_reverse_dns(uint32_t ipv4_host_order);
@@ -59,6 +61,7 @@ private:
     std::mutex mutex_;
     std::unordered_map<FlowKey, FlowEntry, FlowKeyHash> flows_;
     std::unordered_map<uint32_t, std::string> ip_domains_;
+    std::unordered_set<uint32_t> wire_named_ips_;
     std::array<uint32_t, 4> window_size_bins_{};
     uint32_t window_pkts_in_ = 0;
     uint32_t window_pkts_out_ = 0;

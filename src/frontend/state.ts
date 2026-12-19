@@ -44,6 +44,7 @@ export class ProfilerStore {
   private segmentFilter: TrafficSegment | "ALL" = "ALL";
   private protocolFilter: "ALL" | "TCP" | "UDP" | "ICMP" = "ALL";
   private activeOnly = false;
+  private urlOnly = false;
   private searchQuery = "";
   private selectedClusterId: string | null = null;
   private selectedProcess: string | null = null;
@@ -182,6 +183,11 @@ export class ProfilerStore {
     this.notify();
   }
 
+  public setUrlOnly(urlOnly: boolean): void {
+    this.urlOnly = urlOnly;
+    this.notify();
+  }
+
   public setSearchQuery(q: string): void {
     this.searchQuery = q.trim().toLowerCase();
     this.notify();
@@ -284,6 +290,9 @@ export class ProfilerStore {
       if (this.activeOnly && directionalRate(f.bytesInPerSec, f.bytesOutPerSec, dir) === 0) {
         return false;
       }
+      if (this.urlOnly && f.url.length === 0) {
+        return false;
+      }
       if (this.selectedProcess && f.processName !== this.selectedProcess) {
         return false;
       }
@@ -303,7 +312,7 @@ export class ProfilerStore {
       if (q.length > 0) {
         const hay =
           `${f.processName} ${f.pid} ${f.domain} ${f.localIp}:${f.localPort} ` +
-          `${f.remoteIp}:${f.remotePort} ${f.protocol} ${f.tcpFlags} ${f.segment}`.toLowerCase();
+          `${f.remoteIp}:${f.remotePort} ${f.protocol} ${f.tcpFlags} ${f.segment} ${f.url}`.toLowerCase();
         if (!hay.includes(q)) {
           return false;
         }

@@ -52,6 +52,7 @@ export interface FlowRecord {
   readonly rttMs: number;
   readonly ttl: number;
   readonly tcpFlags: string;
+  readonly url: string;
 }
 
 export interface LogRecord {

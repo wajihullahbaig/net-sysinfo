@@ -29,11 +29,12 @@ function bootstrap(): void {
 
   const diagView = new DiagnosticsPanelView(diagModal);
   const onTraceTarget = (target: string): void => diagView.openAndTrace(target);
+  const onProbeUrl = (url: string): void => diagView.openAndProbe(url);
 
   const clusterView = new ClusterGraphView(clusterCanvas, clusterTooltip, store, zoom);
-  const treeView = new ClusterTreeView(treeOverlay, store, onTraceTarget);
+  const treeView = new ClusterTreeView(treeOverlay, store, onTraceTarget, onProbeUrl);
   const chartsView = new TimelineChartsView(waveCanvas, histCanvas, store, zoom);
-  const inspectorView = new InspectorView(store, onTraceTarget);
+  const inspectorView = new InspectorView(store, onTraceTarget, onProbeUrl);
   const logDrawerView = new LogDrawerView(store);
 
   const syncZoomLabels = (): void => {
@@ -92,6 +93,9 @@ function bootstrap(): void {
 
   const activeOnlyChk = document.getElementById("flow-active-only") as HTMLInputElement | null;
   activeOnlyChk?.addEventListener("change", () => store.setActiveOnly(activeOnlyChk.checked));
+
+  const urlOnlyChk = document.getElementById("flow-url-only") as HTMLInputElement | null;
+  urlOnlyChk?.addEventListener("change", () => store.setUrlOnly(urlOnlyChk.checked));
 
   document.querySelectorAll<HTMLButtonElement>("[data-direction]").forEach((btn) => {
     btn.addEventListener("click", () => {

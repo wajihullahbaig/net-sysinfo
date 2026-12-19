@@ -104,14 +104,23 @@ void FlowProfiler::ingest_packet(const PacketSample& pkt) {
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        // DNS packets carry the queried name while remote_ip is the resolver, so they never name an endpoint.
+        const bool is_dns_packet = pkt.key.remote_port == 53 || pkt.key.local_port == 53 ||
+                                   pkt.key.remote_port == 5353;
         if (pkt.hostname[0] != '\0' && pkt.key.remote_ip != 0) {
             discovered_host.assign(pkt.hostname);
             auto [it, inserted] = ip_domains_.emplace(pkt.key.remote_ip, discovered_host);
-            if (!inserted && it->second != discovered_host && pkt.key.remote_port == 443) {
+            if (!inserted && it->second != discovered_host && !is_dns_packet) {
                 it->second = discovered_host;
                 newly_named = true;
             } else {
                 newly_named = inserted;
+            }
+            if (!is_dns_packet) {
+                if (wire_named_ips_.size() > 4096) {
+                    wire_named_ips_.clear();
+                }
+                wire_named_ips_.insert(pkt.key.remote_ip);
             }
         } else if (ip_domains_.find(pkt.key.remote_ip) == ip_domains_.end()) {
             needs_rdns_ip = pkt.key.remote_ip;
@@ -133,6 +142,10 @@ void FlowProfiler::ingest_packet(const PacketSample& pkt) {
         entry.tcp_flags_seen |= pkt.tcp_flags;
         if (!discovered_host.empty()) {
             entry.domain = discovered_host;
+            entry.domain_from_wire = !is_dns_packet;
+        }
+        if (pkt.http_path[0] != '\0') {
+            entry.http_path.assign(pkt.http_path);
         }
         window_size_bins_[packet_size_bin(pkt.packet_bytes)] += 1;
     }
@@ -278,6 +291,17 @@ ProfileTick FlowProfiler::build_tick(CaptureMode mode, uint32_t local_ip, const 
             snap.key = entry.key;
             snap.domain = entry.domain;
             snap.target_group = compute_target_group(entry.domain, entry.key.remote_ip);
+
+            std::string_view url_host;
+            if (entry.domain_from_wire) {
+                url_host = entry.domain;
+            } else if (wire_named_ips_.count(entry.key.remote_ip) > 0) {
+                const auto wit = ip_domains_.find(entry.key.remote_ip);
+                if (wit != ip_domains_.end()) {
+                    url_host = wit->second;
+                }
+            }
+            snap.url = compute_flow_url(entry.key, url_host, entry.http_path);
             snap.bytes_in_per_sec = static_cast<uint64_t>(entry.smooth_bps_in);
             snap.bytes_out_per_sec = static_cast<uint64_t>(entry.smooth_bps_out);
             snap.total_bytes = entry.total_bytes;

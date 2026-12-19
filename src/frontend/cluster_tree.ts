@@ -34,16 +34,19 @@ export class ClusterTreeView {
   private readonly container: HTMLElement;
   private readonly store: ProfilerStore;
   private readonly onTraceTarget: (target: string) => void;
+  private readonly onProbeUrl: (url: string) => void;
   private readonly collapsedKeys = new Set<string>();
 
   public constructor(
     container: HTMLElement,
     store: ProfilerStore,
-    onTraceTarget: (target: string) => void
+    onTraceTarget: (target: string) => void,
+    onProbeUrl: (url: string) => void
   ) {
     this.container = container;
     this.store = store;
     this.onTraceTarget = onTraceTarget;
+    this.onProbeUrl = onProbeUrl;
     this.bindEvents();
   }
 
@@ -140,6 +143,9 @@ export class ClusterTreeView {
                 `<div class="tree-leaf">` +
                 `<span class="leaf-proto">${escapeHtml(f.protocol)}${flags}</span>` +
                 `<span class="leaf-ep">:${f.localPort} ⇄ ${escapeHtml(f.remoteIp)}:${f.remotePort}</span>` +
+                (f.url
+                  ? `<button type="button" class="flow-url leaf-url" data-probe-url="${escapeHtml(f.url)}">${escapeHtml(f.url)}</button>`
+                  : "") +
                 `<span class="leaf-rate">` +
                 `<span class="down-val">↓ ${formatRate(f.bytesInPerSec)}</span> ` +
                 `<span class="up-val">↑ ${formatRate(f.bytesOutPerSec)}</span> · ${formatBytes(f.totalBytes)}${fRtt}` +
@@ -181,6 +187,14 @@ export class ClusterTreeView {
     this.container.addEventListener("click", (ev: MouseEvent) => {
       const target = ev.target as HTMLElement | null;
       if (!target) return;
+
+      const urlBtn = target.closest<HTMLElement>("[data-probe-url]");
+      if (urlBtn) {
+        ev.stopPropagation();
+        const url = urlBtn.dataset["probeUrl"];
+        if (url) this.onProbeUrl(url);
+        return;
+      }
 
       const traceBtn = target.closest<HTMLElement>("[data-trace]");
       if (traceBtn) {
