@@ -2,13 +2,18 @@
 #define NOMINMAX
 
 #include "server.hpp"
+#include "diagnostics.hpp"
 #include "embedded_ui.hpp"
 #include "logger.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace netprof {
@@ -26,17 +31,81 @@ bool send_all(SOCKET sock, const char* data, size_t len) noexcept {
     return true;
 }
 
-std::string extract_request_path(std::string_view req) {
+void send_json_response(SOCKET sock, std::string_view json_body) noexcept {
+    char hdr[256];
+    std::snprintf(hdr, sizeof(hdr),
+                  "HTTP/1.1 200 OK\r\n"
+                  "Content-Type: application/json; charset=utf-8\r\n"
+                  "Cache-Control: no-store\r\n"
+                  "Content-Length: %zu\r\n"
+                  "Connection: close\r\n\r\n",
+                  json_body.size());
+    send_all(sock, hdr, std::strlen(hdr));
+    send_all(sock, json_body.data(), json_body.size());
+}
+
+void split_request_target(std::string_view req, std::string& out_path, std::string& out_query) {
+    out_path = "/";
+    out_query.clear();
     const size_t sp1 = req.find(' ');
-    if (sp1 == std::string_view::npos) return "/";
+    if (sp1 == std::string_view::npos) return;
     const size_t sp2 = req.find(' ', sp1 + 1);
-    if (sp2 == std::string_view::npos) return "/";
-    std::string_view raw_path = req.substr(sp1 + 1, sp2 - sp1 - 1);
-    const size_t q = raw_path.find('?');
-    if (q != std::string_view::npos) {
-        raw_path = raw_path.substr(0, q);
+    if (sp2 == std::string_view::npos) return;
+    const std::string_view target = req.substr(sp1 + 1, sp2 - sp1 - 1);
+    const size_t q = target.find('?');
+    if (q == std::string_view::npos) {
+        out_path.assign(target);
+    } else {
+        out_path.assign(target.substr(0, q));
+        out_query.assign(target.substr(q + 1));
     }
-    return std::string(raw_path);
+}
+
+int hex_val(char c) noexcept {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+std::string url_decode(std::string_view encoded) {
+    std::string out;
+    out.reserve(encoded.size());
+    for (size_t i = 0; i < encoded.size(); ++i) {
+        const char c = encoded[i];
+        if (c == '+') {
+            out.push_back(' ');
+        } else if (c == '%' && i + 2 < encoded.size()) {
+            const int hi = hex_val(encoded[i + 1]);
+            const int lo = hex_val(encoded[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+            out.push_back(c);
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+std::string query_param(std::string_view query, std::string_view key) {
+    size_t pos = 0;
+    while (pos < query.size()) {
+        const size_t amp = query.find('&', pos);
+        const std::string_view pair = amp == std::string_view::npos
+                                          ? query.substr(pos)
+                                          : query.substr(pos, amp - pos);
+        const size_t eq = pair.find('=');
+        if (eq != std::string_view::npos && pair.substr(0, eq) == key) {
+            return url_decode(pair.substr(eq + 1));
+        }
+        if (amp == std::string_view::npos) break;
+        pos = amp + 1;
+    }
+    return {};
 }
 
 } // namespace
@@ -90,11 +159,17 @@ void HttpSseServer::stop() {
         accept_thread_.join();
     }
 
-    std::lock_guard<std::mutex> lock(clients_mutex_);
-    for (uintptr_t raw : sse_clients_) {
-        closesocket(static_cast<SOCKET>(raw));
+    {
+        std::lock_guard<std::mutex> lock(clients_mutex_);
+        for (uintptr_t raw : sse_clients_) {
+            closesocket(static_cast<SOCKET>(raw));
+        }
+        sse_clients_.clear();
     }
-    sse_clients_.clear();
+
+    for (int wait_step = 0; wait_step < 40 && active_diag_workers_.load() > 0; ++wait_step) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
 }
 
 void HttpSseServer::accept_loop() {
@@ -105,17 +180,48 @@ void HttpSseServer::accept_loop() {
         FD_SET(listen_sock, &read_set);
         timeval tv{0, 200000};
 
-        const int ready = select(0, &read_set, nullptr, nullptr, &tv);
-        if (ready <= 0) {
+        if (select(0, &read_set, nullptr, nullptr, &tv) <= 0) {
             continue;
+        }
+        SOCKET client = accept(listen_sock, nullptr, nullptr);
+        if (client != INVALID_SOCKET) {
+            handle_client(static_cast<uintptr_t>(client));
+        }
+    }
+}
+
+void HttpSseServer::spawn_diagnostic_response(uintptr_t client_raw, std::string path, std::string query) {
+    if (active_diag_workers_.load() >= 6) {
+        const SOCKET s = static_cast<SOCKET>(client_raw);
+        send_json_response(s, "{\"ok\":false,\"error\":\"Diagnostic worker busy\"}");
+        closesocket(s);
+        return;
+    }
+
+    active_diag_workers_.fetch_add(1);
+    std::thread([this, client_raw, p = std::move(path), q = std::move(query)]() {
+        const SOCKET sock = static_cast<SOCKET>(client_raw);
+        const DWORD send_to = 5000;
+        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&send_to), sizeof(send_to));
+
+        std::string json = "{\"ok\":false}";
+        if (p == "/api/tracert/resolve") {
+            const auto rt = resolve_trace_target(query_param(q, "target"));
+            json = serialize_resolved_target_json(rt);
+        } else if (p == "/api/tracert/hop") {
+            const std::string ip = query_param(q, "ip");
+            const int ttl = std::clamp(std::atoi(query_param(q, "ttl").c_str()), 1, 32);
+            const auto hop = probe_trace_hop(ip, static_cast<uint8_t>(ttl));
+            json = serialize_trace_hop_json(hop);
+        } else if (p == "/api/probe") {
+            const auto res = run_url_probe(query_param(q, "url"));
+            json = serialize_probe_json(res);
         }
 
-        SOCKET client = accept(listen_sock, nullptr, nullptr);
-        if (client == INVALID_SOCKET) {
-            continue;
-        }
-        handle_client(static_cast<uintptr_t>(client));
-    }
+        send_json_response(sock, json);
+        closesocket(sock);
+        active_diag_workers_.fetch_sub(1);
+    }).detach();
 }
 
 void HttpSseServer::handle_client(uintptr_t client_raw) {
@@ -133,7 +239,14 @@ void HttpSseServer::handle_client(uintptr_t client_raw) {
         return;
     }
 
-    const std::string path = extract_request_path(std::string_view(req_buf, static_cast<size_t>(n)));
+    std::string path;
+    std::string query;
+    split_request_target(std::string_view(req_buf, static_cast<size_t>(n)), path, query);
+
+    if (path == "/api/tracert/resolve" || path == "/api/tracert/hop" || path == "/api/probe") {
+        spawn_diagnostic_response(client_raw, std::move(path), std::move(query));
+        return;
+    }
 
     if (path == "/api/stream") {
         const char* sse_hdr =
@@ -165,16 +278,7 @@ void HttpSseServer::handle_client(uintptr_t client_raw) {
             std::lock_guard<std::mutex> lock(clients_mutex_);
             snap = latest_json_;
         }
-        char hdr[256];
-        std::snprintf(hdr, sizeof(hdr),
-                      "HTTP/1.1 200 OK\r\n"
-                      "Content-Type: application/json; charset=utf-8\r\n"
-                      "Cache-Control: no-store\r\n"
-                      "Content-Length: %zu\r\n"
-                      "Connection: close\r\n\r\n",
-                      snap.size());
-        send_all(client, hdr, std::strlen(hdr));
-        send_all(client, snap.data(), snap.size());
+        send_json_response(client, snap);
         closesocket(client);
         return;
     }

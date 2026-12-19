@@ -1,6 +1,6 @@
 # Data Contract — `net-sysinfo`
 
-This document specifies all internal and external data structures flowing from Windows kernel/packet capture through `spdlog` JSONL files and the `SSE` frontend stream.
+This document specifies all internal and external data structures flowing from Windows kernel/packet capture through `spdlog` JSONL files, the `SSE` frontend stream, and the Diagnostics HTTP APIs.
 
 ---
 
@@ -24,7 +24,7 @@ This document specifies all internal and external data structures flowing from W
 ## 2. Live SSE Stream Contract (`GET /api/stream`)
 
 - **Transport:** HTTP `text/event-stream` on `http://127.0.0.1:<port>/api/stream`
-- **Cadence:** Every `250 ms` (`event: tick\ndata: <JSON>\n\n`)
+- **Cadence:** Server broadcasts every `250 ms` (`event: tick\ndata: <JSON>\n\n`); frontend UI commits display snapshots at the user's selected **Cadence Dial** interval (`0.25s..10s`, default `2.0s`) while continuously recording 250 ms waveform history.
 
 ### `ProfileTick` JSON Schema
 
@@ -55,7 +55,7 @@ This document specifies all internal and external data structures flowing from W
       "id": "chrome.exe|*.googlevideo.com",
       "processName": "chrome.exe",
       "pid": 14320,
-      "targetGroup": "rr3---sn-4g5ednly.googlevideo.com",
+      "targetGroup": "*.googlevideo.com",
       "dominantSegment": "STREAMING_BULK",
       "bytesInPerSec": 1290000,
       "bytesOutPerSec": 32000,
@@ -91,17 +91,12 @@ This document specifies all internal and external data structures flowing from W
       "seq": 14,
       "timestampMs": 1766151000100,
       "level": "INFO",
-      "tag": "CAPTURE",
-      "message": "TLS SNI observed: rr3---sn-4g5ednly.googlevideo.com -> 142.250.185.206"
+      "tag": "SNI",
+      "message": "Observed TLS host rr3---sn-4g5ednly.googlevideo.com (142.250.185.206)"
     }
   ]
 }
 ```
-
-### Field Invariants
-- `packetSizeBins`: Always length 4 representing packets/sec in byte ranges `[0..127]`, `[128..511]`, `[512..1199]`, `[1200+]`.
-- `captureMode`: `"RAW_PACKET"` when `SIO_RCVALL` raw socket capture is active; `"IPHLPAPI_FALLBACK"` when running without Administrator privileges.
-- `recentLogs`: Monotonically sequenced entries (`seq`); the frontend deduplicates using `lastSeenSeq`.
 
 ---
 
@@ -109,10 +104,60 @@ This document specifies all internal and external data structures flowing from W
 
 Managed via `spdlog` rotating file sinks (default 5 MB max size, 2 rotated backups):
 
-1. **`logs/net-profiler.log`** (Human-readable operational diagnostics):
-   `2026-12-19 17:45:02.114 [info] [CAPTURE] Bound SIO_RCVALL raw socket on 192.168.1.45`
-2. **`logs/traffic-events.jsonl`** (Machine-readable newline-delimited JSON events emitted every 2 seconds for summary checkpoints and immediately on new domain/cluster discoveries or TCP `RST` spikes):
+1. **`logs/net-profiler.log`** (Operational & diagnostic log):
+   `2026-12-19 17:45:02.114 [info] [CAPTURE] Active raw packet capture (SIO_RCVALL) on 192.168.1.45`
+2. **`logs/traffic-events.jsonl`** (Newline-delimited JSON checkpoints):
+   `{"ts":1766151002000,"event":"summary","mode":"RAW_PACKET","inBps":1452000,"outBps":94200,"inPps":1120,"outPps":310,"flows":28,"clusters":9,"processes":6}`
+
+---
+
+## 4. Network Diagnostics HTTP Contracts (`include/diagnostics.hpp`)
+
+1. **`GET /api/tracert/resolve?target=<host_or_ip>`**
    ```json
-   {"ts":1766151002000,"event":"summary","mode":"RAW_PACKET","inBps":1452000,"outBps":94200,"pps":1430,"flows":28,"clusters":9}
-   {"ts":1766151002250,"event":"domain_discovered","process":"chrome.exe","pid":14320,"domain":"api.github.com","remoteIp":"140.82.121.6","segment":"WEB_API_BURST"}
+   {"ok":true,"isIpv6":false,"input":"github.com","resolvedIp":"140.82.121.4","canonicalHost":"github.com","error":""}
+   ```
+2. **`GET /api/tracert/hop?ip=<resolved_ip>&ttl=<1..30>`** (3 ICMP probes per TTL + PTR + GeoIP):
+   ```json
+   {
+     "ttl": 7,
+     "reached": false,
+     "timedOut": false,
+     "sent": 3,
+     "received": 3,
+     "lossPct": 0,
+     "replyTtl": 249,
+     "probesMs": [91.4, 91.8, 92.1],
+     "minMs": 91.4,
+     "avgMs": 91.8,
+     "maxMs": 92.1,
+     "jitterMs": 0.7,
+     "hasGeo": true,
+     "lat": 50.1109,
+     "lon": 8.6821,
+     "city": "Frankfurt",
+     "country": "DE",
+     "isp": "Telia Carrier",
+     "address": "62.115.138.42",
+     "hostname": "ffm-bb2-link.ip.twelve99.net",
+     "zone": "BACKBONE",
+     "icmpStatus": "TTL_EXPIRED"
+   }
+   ```
+3. **`GET /api/probe?url=<http(s)://...>`** (`WinHTTP` timing breakdown):
+   ```json
+   {
+     "ok": true,
+     "statusCode": 200,
+     "dnsMs": 14.2,
+     "connectMs": 38.5,
+     "tlsMs": 52.1,
+     "ttfbMs": 64.0,
+     "totalMs": 168.8,
+     "url": "https://github.com",
+     "resolvedIp": "140.82.121.4",
+     "statusText": "OK",
+     "serverHeader": "github.com",
+     "error": ""
+   }
    ```

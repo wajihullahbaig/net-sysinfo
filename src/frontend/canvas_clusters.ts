@@ -1,9 +1,19 @@
 import {
   SEGMENT_STYLES,
+  directionalRate,
   formatRate,
   type TrafficSegment
 } from "./contracts.js";
+import {
+  drawCanvasHeaderLegend,
+  drawDirectionalEdge,
+  drawHubNode,
+  type HubEdge,
+  type HubNode,
+  type SegmentShare
+} from "./canvas_conduits.js";
 import type { ProfilerStore } from "./state.js";
+import type { ZoomController } from "./zoom.js";
 
 const ALL_SEGMENTS: readonly TrafficSegment[] = [
   "STREAMING_BULK",
@@ -12,48 +22,12 @@ const ALL_SEGMENTS: readonly TrafficSegment[] = [
   "CONTROL_SIGNALING"
 ];
 
-interface SegmentShare {
-  readonly segment: TrafficSegment;
-  readonly weight: number;
-}
-
-interface HubNode {
-  id: string;
-  kind: "segment" | "process";
-  title: string;
-  subtitle: string;
-  badgeText: string;
-  x: number;
-  y: number;
-  targetX: number;
-  targetY: number;
-  radius: number;
-  color: string;
-  glow: string;
-  bytesIn: number;
-  bytesOut: number;
-  pps: number;
-  clusters: number;
-  flows: number;
-  processName: string;
-  segment: TrafficSegment;
-  shares: SegmentShare[];
-}
-
-interface HubEdge {
-  from: HubNode;
-  to: HubNode;
-  bytesIn: number;
-  bytesOut: number;
-  pps: number;
-  color: string;
-}
-
 export class ClusterGraphView {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly tooltip: HTMLElement;
   private readonly store: ProfilerStore;
+  private readonly zoom: ZoomController;
 
   private readonly nodeCache = new Map<string, HubNode>();
   private activeNodes: HubNode[] = [];
@@ -61,7 +35,17 @@ export class ClusterGraphView {
   private hoveredNode: HubNode | null = null;
   private phase = 0;
 
-  public constructor(canvas: HTMLCanvasElement, tooltip: HTMLElement, store: ProfilerStore) {
+  private dragging = false;
+  private dragMoved = false;
+  private lastDragX = 0;
+  private lastDragY = 0;
+
+  public constructor(
+    canvas: HTMLCanvasElement,
+    tooltip: HTMLElement,
+    store: ProfilerStore,
+    zoom: ZoomController
+  ) {
     this.canvas = canvas;
     const context = canvas.getContext("2d");
     if (!context) {
@@ -70,6 +54,7 @@ export class ClusterGraphView {
     this.ctx = context;
     this.tooltip = tooltip;
     this.store = store;
+    this.zoom = zoom;
     this.bindPointerEvents();
   }
 
@@ -78,16 +63,22 @@ export class ClusterGraphView {
     const rect = this.canvas.getBoundingClientRect();
     const w = Math.max(360, rect.width);
     const h = Math.max(280, rect.height);
-    if (!tick) {
-      return;
-    }
+    if (!tick) return;
 
     const segFilter = this.store.getSegmentFilter();
-    const filteredClusters = tick.clusters.filter(
-      (c) => segFilter === "ALL" || c.dominantSegment === segFilter
-    );
+    const dir = this.store.getDirection();
 
-    const segTotals = new Map<TrafficSegment, { bpsIn: number; bpsOut: number; pps: number; clusters: number; flows: number }>();
+    const filteredClusters = tick.clusters.filter((c) => {
+      if (segFilter !== "ALL" && c.dominantSegment !== segFilter) return false;
+      if (dir === "INGRESS" && c.bytesOutPerSec > 0 && c.bytesInPerSec === 0) return false;
+      if (dir === "EGRESS" && c.bytesInPerSec > 0 && c.bytesOutPerSec === 0) return false;
+      return true;
+    });
+
+    const segTotals = new Map<
+      TrafficSegment,
+      { bpsIn: number; bpsOut: number; pps: number; clusters: number; flows: number }
+    >();
     for (const seg of ALL_SEGMENTS) {
       segTotals.set(seg, { bpsIn: 0, bpsOut: 0, pps: 0, clusters: 0, flows: 0 });
     }
@@ -115,15 +106,7 @@ export class ClusterGraphView {
 
       let pa = procMap.get(c.processName);
       if (!pa) {
-        pa = {
-          pid: c.pid,
-          bpsIn: 0,
-          bpsOut: 0,
-          pps: 0,
-          clusters: 0,
-          flows: 0,
-          bySeg: new Map()
-        };
+        pa = { pid: c.pid, bpsIn: 0, bpsOut: 0, pps: 0, clusters: 0, flows: 0, bySeg: new Map() };
         procMap.set(c.processName, pa);
       }
       pa.bpsIn += c.bytesInPerSec;
@@ -148,21 +131,20 @@ export class ClusterGraphView {
 
     const nextNodes: HubNode[] = [];
     const segNodes = new Map<TrafficSegment, HubNode>();
-    const topPad = 56;
-    const usableH = Math.max(180, h - topPad - 36);
+    const topPad = 60;
+    const usableH = Math.max(200, h - topPad - 52);
 
     const segCount = Math.max(1, activeSegments.length);
     activeSegments.forEach((seg, idx) => {
       const st = segTotals.get(seg)!;
       const style = SEGMENT_STYLES[seg];
       const ty = topPad + (usableH * (idx + 0.5)) / segCount;
-      const totalBps = st.bpsIn + st.bpsOut;
       const node = this.upsertNode(`seg:${seg}`, {
         kind: "segment",
         title: style.label,
-        subtitle: `${formatRate(totalBps)} · ${st.flows} flows`,
+        subtitle: `${st.clusters} clusters · ${st.flows} flows`,
         badgeText: style.shortLabel,
-        targetX: Math.max(115, w * 0.2),
+        targetX: Math.max(125, w * 0.19),
         targetY: ty,
         radius: 25,
         color: style.color,
@@ -174,18 +156,24 @@ export class ClusterGraphView {
         flows: st.flows,
         processName: "",
         segment: seg,
-        shares: [{ segment: seg, weight: 1 }]
+        shares: [{ segment: seg, weight: 1 }],
+        boxW: 170,
+        boxH: 54
       });
       segNodes.set(seg, node);
       nextNodes.push(node);
     });
 
-    const maxProcs = Math.max(4, Math.min(10, Math.floor(usableH / 86) * 2));
+    const maxProcs = Math.max(4, Math.min(8, Math.floor(usableH / 104) * 2));
     const procs = Array.from(procMap.entries())
-      .sort((a, b) => b[1].bpsIn + b[1].bpsOut - (a[1].bpsIn + a[1].bpsOut) || b[1].flows - a[1].flows)
+      .sort(
+        (a, b) =>
+          directionalRate(b[1].bpsIn, b[1].bpsOut, dir) -
+            directionalRate(a[1].bpsIn, a[1].bpsOut, dir) || b[1].flows - a[1].flows
+      )
       .slice(0, maxProcs);
 
-    const useTwoCols = procs.length > 4 && w >= 520;
+    const useTwoCols = procs.length > 3 && w >= 540;
     const colCount = useTwoCols ? 2 : 1;
     const rowsPerCol = Math.ceil(procs.length / colCount);
     const nextEdges: HubEdge[] = [];
@@ -193,15 +181,15 @@ export class ClusterGraphView {
     procs.forEach(([procName, pa], idx) => {
       const col = useTwoCols ? idx % 2 : 0;
       const row = useTwoCols ? Math.floor(idx / 2) : idx;
-      const tx = useTwoCols ? (col === 0 ? w * 0.57 : w * 0.83) : w * 0.68;
-      const stagger = useTwoCols && col === 1 && rowsPerCol > 1 ? 22 : 0;
+      const tx = useTwoCols ? (col === 0 ? w * 0.56 : w * 0.83) : w * 0.68;
+      const stagger = useTwoCols && col === 1 && rowsPerCol > 1 ? 24 : 0;
       const ty = topPad + (usableH * (row + 0.5)) / Math.max(1, rowsPerCol) + stagger;
 
       let dominantSeg: TrafficSegment = "CONTROL_SIGNALING";
       let bestWeight = -1;
       const shares: SegmentShare[] = [];
       for (const [seg, sm] of pa.bySeg.entries()) {
-        const weight = sm.bpsIn + sm.bpsOut + sm.flows * 32;
+        const weight = directionalRate(sm.bpsIn, sm.bpsOut, dir) + sm.flows * 32;
         shares.push({ segment: seg, weight: Math.max(1, weight) });
         if (weight > bestWeight) {
           bestWeight = weight;
@@ -210,17 +198,16 @@ export class ClusterGraphView {
       }
 
       const style = SEGMENT_STYLES[dominantSeg];
-      const totalBps = pa.bpsIn + pa.bpsOut;
-      const radius = Math.min(30, Math.max(21, 19 + Math.log10(totalBps + 10) * 1.8));
-      const ratePart = totalBps > 0 ? `${formatRate(totalBps)} · ` : "";
+      const activeBps = directionalRate(pa.bpsIn, pa.bpsOut, dir);
+      const radius = Math.min(31, Math.max(21, 19 + Math.log10(activeBps + 10) * 1.9));
 
       const pNode = this.upsertNode(`proc:${procName}`, {
         kind: "process",
         title: procName,
-        subtitle: `${ratePart}${pa.clusters} clusters · ${pa.flows} flows`,
+        subtitle: `${pa.clusters} clusters · ${pa.flows} flows`,
         badgeText: `${pa.clusters}`,
         targetX: tx,
-        targetY: Math.min(h - 44, ty),
+        targetY: Math.min(h - 58, ty),
         radius,
         color: style.color,
         glow: style.glow,
@@ -231,7 +218,9 @@ export class ClusterGraphView {
         flows: pa.flows,
         processName: procName,
         segment: dominantSeg,
-        shares
+        shares,
+        boxW: 185,
+        boxH: 54
       });
       nextNodes.push(pNode);
 
@@ -243,8 +232,7 @@ export class ClusterGraphView {
           to: pNode,
           bytesIn: sm.bpsIn,
           bytesOut: sm.bpsOut,
-          pps: sm.pps,
-          color: SEGMENT_STYLES[seg].color
+          pps: sm.pps
         });
       }
     });
@@ -266,42 +254,56 @@ export class ClusterGraphView {
     }
 
     const ctx = this.ctx;
+    const uiScale = this.zoom.getUiScale();
+    const cz = this.zoom.getCanvasZoom();
+    const pan = this.zoom.getCanvasPan();
+    const dir = this.store.getDirection();
+
     ctx.save();
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
-    this.drawBackdrop(ctx, w, h);
-    this.phase = (this.phase + 0.01) % 1;
+    ctx.fillStyle = "rgba(163, 172, 185, 0.07)";
+    for (let x = 24; x < w; x += 32) {
+      for (let y = 36; y < h; y += 32) {
+        ctx.fillRect(x, y, 1.2, 1.2);
+      }
+    }
+    drawCanvasHeaderLegend(ctx, w, dir, uiScale);
 
+    this.phase = (this.phase + 0.009) % 1;
     for (const node of this.activeNodes) {
       node.x += (node.targetX - node.x) * 0.16;
       node.y += (node.targetY - node.y) * 0.16;
     }
 
     if (this.activeNodes.length === 0) {
-      ctx.fillStyle = "#94a3b8";
-      ctx.font = "500 15px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillStyle = "#949eae";
+      ctx.font = `500 ${Math.round(14 * uiScale)}px 'Segoe UI', system-ui, sans-serif`;
       ctx.textAlign = "center";
-      ctx.fillText("Waiting for active network activity...", w / 2, h / 2);
+      ctx.fillText("No active flows match current direction / segment filter.", w / 2, h / 2);
       ctx.restore();
       return;
     }
 
+    ctx.save();
+    ctx.translate(pan.x, pan.y);
+    ctx.scale(cz, cz);
+
     const selectedProc = this.store.getSelectedProcess();
     for (const edge of this.activeEdges) {
       const dimmed = selectedProc !== null && edge.to.processName !== selectedProc;
-      this.drawConduit(ctx, edge, dimmed);
+      drawDirectionalEdge(ctx, edge, dir, this.phase, dimmed);
     }
 
     for (const node of this.activeNodes) {
       const selected = node.kind === "process" && selectedProc === node.processName;
       const dimmed =
-        selectedProc !== null &&
-        node.kind === "process" &&
-        node.processName !== selectedProc;
-      this.drawNode(ctx, node, selected, dimmed, this.hoveredNode === node);
+        selectedProc !== null && node.kind === "process" && node.processName !== selectedProc;
+      drawHubNode(ctx, node, dir, uiScale, selected, dimmed, this.hoveredNode === node);
     }
 
+    ctx.restore();
     ctx.restore();
   }
 
@@ -316,138 +318,68 @@ export class ClusterGraphView {
     return created;
   }
 
-  private drawBackdrop(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    ctx.fillStyle = "rgba(163, 172, 185, 0.08)";
-    for (let x = 24; x < w; x += 32) {
-      for (let y = 24; y < h; y += 32) {
-        ctx.fillRect(x, y, 1.2, 1.2);
-      }
-    }
-    ctx.font = "600 12px Consolas, monospace";
-    ctx.fillStyle = "#828c9c";
-    ctx.textAlign = "left";
-    ctx.fillText("BEHAVIORAL SEGMENTS", 20, 24);
-    ctx.textAlign = "right";
-    ctx.fillText("ACTIVE PROCESSES · CLICK A NODE TO OPEN TREE", w - 20, 24);
-  }
-
-  private drawConduit(ctx: CanvasRenderingContext2D, edge: HubEdge, dimmed: boolean): void {
-    const { x: x1, y: y1 } = edge.from;
-    const { x: x2, y: y2 } = edge.to;
-    const cx1 = x1 + (x2 - x1) * 0.42;
-    const cx2 = x1 + (x2 - x1) * 0.58;
-    const totalBps = edge.bytesIn + edge.bytesOut;
-
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.bezierCurveTo(cx1, y1, cx2, y2, x2, y2);
-    ctx.strokeStyle = edge.color;
-    ctx.globalAlpha = dimmed ? 0.07 : totalBps > 0 ? 0.36 : 0.18;
-    ctx.lineWidth = Math.min(4.5, 1.3 + Math.log10(totalBps + 10) * 0.55);
-    ctx.stroke();
-
-    if (!dimmed && (totalBps > 32 || edge.pps > 0)) {
-      const inbound = edge.bytesIn >= edge.bytesOut;
-      const count = totalBps > 150000 ? 3 : 2;
-      ctx.globalAlpha = 0.92;
-      ctx.fillStyle = edge.color;
-      for (let i = 0; i < count; i++) {
-        const rawT = (this.phase + i / count) % 1;
-        const t = inbound ? rawT : 1 - rawT;
-        const mt = 1 - t;
-        const px = mt * mt * mt * x1 + 3 * mt * mt * t * cx1 + 3 * mt * t * t * cx2 + t * t * t * x2;
-        const py = mt * mt * mt * y1 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y2;
-        ctx.beginPath();
-        ctx.arc(px, py, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  private drawNode(ctx: CanvasRenderingContext2D, node: HubNode, selected: boolean, dimmed: boolean, hovered: boolean): void {
-    ctx.globalAlpha = dimmed ? 0.25 : 1;
-
-    ctx.beginPath();
-    ctx.arc(node.x, node.y, node.radius + (hovered || selected ? 9 : 5), 0, Math.PI * 2);
-    ctx.fillStyle = node.glow;
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
-    ctx.fillStyle = "#222730";
-    ctx.fill();
-
-    let startAngle = -Math.PI / 2;
-    const totalWeight = node.shares.reduce((acc, s) => acc + s.weight, 0) || 1;
-    for (const sh of node.shares) {
-      const slice = (sh.weight / totalWeight) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, node.radius, startAngle, startAngle + slice);
-      ctx.strokeStyle = selected ? "#e6e8ec" : SEGMENT_STYLES[sh.segment].color;
-      ctx.lineWidth = selected || hovered ? 3.4 : 2.4;
-      ctx.stroke();
-      startAngle += slice;
-    }
-
-    ctx.font = node.kind === "process" ? "700 13.5px Consolas, monospace" : "700 10.5px Consolas, monospace";
-    ctx.fillStyle = "#e6e8ec";
-    ctx.textAlign = "center";
-    ctx.fillText(node.badgeText, node.x, node.y + 4.5);
-
-    this.drawLabelPill(ctx, node, hovered || selected);
-    ctx.globalAlpha = 1;
-  }
-
-  private drawLabelPill(ctx: CanvasRenderingContext2D, node: HubNode, highlighted: boolean): void {
-    ctx.font = "600 14px 'Segoe UI', system-ui, sans-serif";
-    const title = node.title.length > 24 ? `${node.title.slice(0, 23)}…` : node.title;
-    const titleW = ctx.measureText(title).width;
-
-    ctx.font = "500 12px Consolas, monospace";
-    const subW = ctx.measureText(node.subtitle).width;
-    const boxW = Math.max(titleW, subW) + 22;
-    const boxH = 42;
-    const bx = node.x - boxW / 2;
-    const by = node.y + node.radius + 8;
-
-    ctx.fillStyle = highlighted ? "#262c36" : "rgba(26, 30, 37, 0.92)";
-    ctx.strokeStyle = highlighted ? node.color : "#363e4b";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(bx, by, boxW, boxH, 6);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.textAlign = "center";
-    ctx.font = "600 14px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillStyle = "#e6e8ec";
-    ctx.fillText(title, node.x, by + 17);
-
-    ctx.font = "500 12px Consolas, monospace";
-    ctx.fillStyle = "#a3acb9";
-    ctx.fillText(node.subtitle, node.x, by + 34);
+  private toWorldCoords(screenX: number, screenY: number): { x: number; y: number } {
+    const cz = this.zoom.getCanvasZoom();
+    const pan = this.zoom.getCanvasPan();
+    return { x: (screenX - pan.x) / cz, y: (screenY - pan.y) / cz };
   }
 
   private bindPointerEvents(): void {
-    this.canvas.addEventListener("mousemove", (ev: MouseEvent) => {
+    this.canvas.addEventListener("wheel", (ev: WheelEvent) => {
+      ev.preventDefault();
       const rect = this.canvas.getBoundingClientRect();
       const mx = ev.clientX - rect.left;
       const my = ev.clientY - rect.top;
-      this.hoveredNode = this.hitTest(mx, my);
-      this.canvas.style.cursor = this.hoveredNode ? "pointer" : "default";
+      this.zoom.stepCanvasZoom(ev.deltaY < 0 ? 1.12 : 0.89, mx, my);
+    }, { passive: false });
 
-      if (this.hoveredNode) {
+    this.canvas.addEventListener("mousedown", (ev: MouseEvent) => {
+      if (ev.button !== 0) return;
+      this.dragging = true;
+      this.dragMoved = false;
+      this.lastDragX = ev.clientX;
+      this.lastDragY = ev.clientY;
+    });
+
+    window.addEventListener("mouseup", () => {
+      this.dragging = false;
+    });
+
+    this.canvas.addEventListener("mousemove", (ev: MouseEvent) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = ev.clientX - rect.left;
+      const sy = ev.clientY - rect.top;
+
+      if (this.dragging) {
+        const dx = ev.clientX - this.lastDragX;
+        const dy = ev.clientY - this.lastDragY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) {
+          this.dragMoved = true;
+          this.zoom.addCanvasPan(dx, dy);
+          this.lastDragX = ev.clientX;
+          this.lastDragY = ev.clientY;
+        }
+      }
+
+      const world = this.toWorldCoords(sx, sy);
+      this.hoveredNode = this.hitTest(world.x, world.y);
+      this.canvas.style.cursor = this.dragging
+        ? "grabbing"
+        : this.hoveredNode
+          ? "pointer"
+          : "grab";
+
+      if (this.hoveredNode && !this.dragging) {
         const n = this.hoveredNode;
-        const actionHint = n.kind === "process" ? "Click to open endpoint tree" : "Click to filter by segment";
+        const hint = n.kind === "process" ? "Click to explore endpoint tree" : "Click to filter segment";
         this.tooltip.innerHTML =
           `<div class="tt-title">${n.title}</div>` +
-          `<div class="tt-meta">${n.clusters} clusters · ${n.flows} active flows</div>` +
-          `<div class="tt-rates">↓ ${formatRate(n.bytesIn)} &nbsp; ↑ ${formatRate(n.bytesOut)} &nbsp; (${n.pps} pkt/s)</div>` +
-          `<div class="tt-hint">${actionHint}</div>`;
+          `<div class="tt-meta">${n.clusters} clusters · ${n.flows} flows (${n.pps} pkt/s)</div>` +
+          `<div class="tt-rates">↓ In: ${formatRate(n.bytesIn)} &nbsp;|&nbsp; ↑ Out: ${formatRate(n.bytesOut)}</div>` +
+          `<div class="tt-hint">${hint}</div>`;
         this.tooltip.style.display = "block";
-        this.tooltip.style.left = `${Math.min(rect.width - 260, Math.max(10, mx + 16))}px`;
-        this.tooltip.style.top = `${Math.max(10, my - 24)}px`;
+        this.tooltip.style.left = `${Math.min(rect.width - 270, Math.max(10, sx + 16))}px`;
+        this.tooltip.style.top = `${Math.max(10, sy - 24)}px`;
       } else {
         this.tooltip.style.display = "none";
       }
@@ -459,11 +391,11 @@ export class ClusterGraphView {
     });
 
     this.canvas.addEventListener("click", (ev: MouseEvent) => {
+      if (this.dragMoved) return;
       const rect = this.canvas.getBoundingClientRect();
-      const hit = this.hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
-      if (!hit) {
-        return;
-      }
+      const world = this.toWorldCoords(ev.clientX - rect.left, ev.clientY - rect.top);
+      const hit = this.hitTest(world.x, world.y);
+      if (!hit) return;
       if (hit.kind === "process") {
         this.store.selectProcess(hit.processName);
       } else {
@@ -473,17 +405,18 @@ export class ClusterGraphView {
     });
   }
 
-  private hitTest(mx: number, my: number): HubNode | null {
+  private hitTest(wx: number, wy: number): HubNode | null {
     for (let i = this.activeNodes.length - 1; i >= 0; i--) {
       const n = this.activeNodes[i];
       if (!n) continue;
-      const dx = mx - n.x;
-      const dy = my - n.y;
+      const dx = wx - n.x;
+      const dy = wy - n.y;
       const inCircle = dx * dx + dy * dy <= (n.radius + 8) * (n.radius + 8);
-      const inLabel = Math.abs(dx) <= 95 && my >= n.y + n.radius + 5 && my <= n.y + n.radius + 46;
-      if (inCircle || inLabel) {
-        return n;
-      }
+      const inCard =
+        Math.abs(dx) <= n.boxW / 2 &&
+        wy >= n.y + n.radius + 6 &&
+        wy <= n.y + n.radius + 8 + n.boxH;
+      if (inCircle || inCard) return n;
     }
     return null;
   }

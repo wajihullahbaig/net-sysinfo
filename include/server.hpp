@@ -28,10 +28,12 @@ public:
 private:
     void accept_loop();
     void handle_client(uintptr_t client_sock);
+    void spawn_diagnostic_response(uintptr_t client_sock, std::string path, std::string query);
 
     uintptr_t listen_socket_ = ~static_cast<uintptr_t>(0);
     uint16_t bound_port_ = 0;
     std::atomic<bool> stop_requested_{false};
+    std::atomic<int> active_diag_workers_{0};
     std::thread accept_thread_;
 
     mutable std::mutex clients_mutex_;

@@ -1,6 +1,22 @@
-import type { FlowRecord, LogRecord, ProfileTick, TrafficSegment } from "./contracts.js";
+import {
+  directionalRate,
+  type FlowRecord,
+  type LogRecord,
+  type ProfileTick,
+  type TrafficDirection,
+  type TrafficSegment
+} from "./contracts.js";
 
-export type SortColumn = "throughput" | "pps" | "total" | "rtt" | "process";
+export type FlowSortColumn =
+  | "process"
+  | "target"
+  | "proto"
+  | "segment"
+  | "down"
+  | "up"
+  | "pps"
+  | "total"
+  | "rtt";
 
 export interface HistoryPoint {
   readonly timestampMs: number;
@@ -24,12 +40,21 @@ export class ProfilerStore {
 
   private paused = false;
   private connected = false;
+  private direction: TrafficDirection = "BOTH";
   private segmentFilter: TrafficSegment | "ALL" = "ALL";
+  private protocolFilter: "ALL" | "TCP" | "UDP" | "ICMP" = "ALL";
+  private activeOnly = false;
   private searchQuery = "";
   private selectedClusterId: string | null = null;
   private selectedProcess: string | null = null;
-  private sortColumn: SortColumn = "throughput";
+
+  private sortColumn: FlowSortColumn = "down";
+  private sortAsc = false;
+
   private logLevelFilter: "ALL" | "WARN" = "ALL";
+  private logTagFilter = "ALL";
+  private logSearchQuery = "";
+  private logNewestFirst = true;
 
   private readonly listeners: Listener[] = [];
   private eventSource: EventSource | null = null;
@@ -73,11 +98,20 @@ export class ProfilerStore {
     return this.history;
   }
 
-  public getLogs(): readonly LogRecord[] {
-    if (this.logLevelFilter === "WARN") {
-      return this.logs.filter((l) => l.level === "WARN" || l.level === "ERROR");
+  public getDirection(): TrafficDirection {
+    return this.direction;
+  }
+
+  public setDirection(dir: TrafficDirection): void {
+    this.direction = dir;
+    if (dir === "INGRESS" && this.sortColumn === "up") {
+      this.sortColumn = "down";
+      this.sortAsc = false;
+    } else if (dir === "EGRESS" && this.sortColumn === "down") {
+      this.sortColumn = "up";
+      this.sortAsc = false;
     }
-    return this.logs;
+    this.notify();
   }
 
   public getRefreshIntervalMs(): number {
@@ -130,6 +164,24 @@ export class ProfilerStore {
     this.notify();
   }
 
+  public getProtocolFilter(): "ALL" | "TCP" | "UDP" | "ICMP" {
+    return this.protocolFilter;
+  }
+
+  public setProtocolFilter(proto: "ALL" | "TCP" | "UDP" | "ICMP"): void {
+    this.protocolFilter = proto;
+    this.notify();
+  }
+
+  public isActiveOnly(): boolean {
+    return this.activeOnly;
+  }
+
+  public setActiveOnly(active: boolean): void {
+    this.activeOnly = active;
+    this.notify();
+  }
+
   public setSearchQuery(q: string): void {
     this.searchQuery = q.trim().toLowerCase();
     this.notify();
@@ -160,18 +212,53 @@ export class ProfilerStore {
     this.notify();
   }
 
-  public getSortColumn(): SortColumn {
-    return this.sortColumn;
+  public getSortState(): { column: FlowSortColumn; asc: boolean } {
+    return { column: this.sortColumn, asc: this.sortAsc };
   }
 
-  public setSortColumn(col: SortColumn): void {
-    this.sortColumn = col;
+  public toggleSortColumn(col: FlowSortColumn): void {
+    if (this.sortColumn === col) {
+      this.sortAsc = !this.sortAsc;
+    } else {
+      this.sortColumn = col;
+      this.sortAsc = col === "process" || col === "target" || col === "proto" || col === "segment";
+    }
     this.notify();
   }
 
-  public setLogLevelFilter(filter: "ALL" | "WARN"): void {
-    this.logLevelFilter = filter;
+  public setLogFilters(opts: {
+    level?: "ALL" | "WARN";
+    tag?: string;
+    query?: string;
+    newestFirst?: boolean;
+  }): void {
+    if (opts.level !== undefined) this.logLevelFilter = opts.level;
+    if (opts.tag !== undefined) this.logTagFilter = opts.tag;
+    if (opts.query !== undefined) this.logSearchQuery = opts.query.trim().toLowerCase();
+    if (opts.newestFirst !== undefined) this.logNewestFirst = opts.newestFirst;
     this.notify();
+  }
+
+  public isLogNewestFirst(): boolean {
+    return this.logNewestFirst;
+  }
+
+  public getLogs(): LogRecord[] {
+    const q = this.logSearchQuery;
+    const out = this.logs.filter((l) => {
+      if (this.logLevelFilter === "WARN" && l.level !== "WARN" && l.level !== "ERROR") {
+        return false;
+      }
+      if (this.logTagFilter !== "ALL" && l.tag !== this.logTagFilter) {
+        return false;
+      }
+      if (q.length > 0) {
+        const hay = `${l.tag} ${l.level} ${l.message}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    return this.logNewestFirst ? out.slice().reverse() : out;
   }
 
   public getFilteredFlows(): FlowRecord[] {
@@ -179,8 +266,22 @@ export class ProfilerStore {
       return [];
     }
     const q = this.searchQuery;
+    const dir = this.direction;
+
     const filtered = this.displayedTick.flows.filter((f) => {
       if (this.segmentFilter !== "ALL" && f.segment !== this.segmentFilter) {
+        return false;
+      }
+      if (this.protocolFilter !== "ALL" && f.protocol !== this.protocolFilter) {
+        return false;
+      }
+      if (dir === "INGRESS" && f.bytesOutPerSec > 0 && f.bytesInPerSec === 0) {
+        return false;
+      }
+      if (dir === "EGRESS" && f.bytesInPerSec > 0 && f.bytesOutPerSec === 0) {
+        return false;
+      }
+      if (this.activeOnly && directionalRate(f.bytesInPerSec, f.bytesOutPerSec, dir) === 0) {
         return false;
       }
       if (this.selectedProcess && f.processName !== this.selectedProcess) {
@@ -200,7 +301,9 @@ export class ProfilerStore {
         }
       }
       if (q.length > 0) {
-        const hay = `${f.processName} ${f.pid} ${f.domain} ${f.remoteIp}:${f.remotePort} ${f.protocol}`.toLowerCase();
+        const hay =
+          `${f.processName} ${f.pid} ${f.domain} ${f.localIp}:${f.localPort} ` +
+          `${f.remoteIp}:${f.remotePort} ${f.protocol} ${f.tcpFlags} ${f.segment}`.toLowerCase();
         if (!hay.includes(q)) {
           return false;
         }
@@ -208,20 +311,39 @@ export class ProfilerStore {
       return true;
     });
 
+    const sign = this.sortAsc ? 1 : -1;
     filtered.sort((a, b) => {
+      let cmp = 0;
       switch (this.sortColumn) {
-        case "pps":
-          return b.packetsPerSec - a.packetsPerSec;
-        case "total":
-          return b.totalBytes - a.totalBytes;
-        case "rtt":
-          return b.rttMs - a.rttMs;
         case "process":
-          return a.processName.localeCompare(b.processName);
-        case "throughput":
-        default:
-          return b.bytesInPerSec + b.bytesOutPerSec - (a.bytesInPerSec + a.bytesOutPerSec);
+          cmp = a.processName.localeCompare(b.processName) || a.pid - b.pid;
+          break;
+        case "target":
+          cmp = (a.domain || a.remoteIp).localeCompare(b.domain || b.remoteIp);
+          break;
+        case "proto":
+          cmp = a.protocol.localeCompare(b.protocol);
+          break;
+        case "segment":
+          cmp = a.segment.localeCompare(b.segment);
+          break;
+        case "down":
+          cmp = a.bytesInPerSec - b.bytesInPerSec;
+          break;
+        case "up":
+          cmp = a.bytesOutPerSec - b.bytesOutPerSec;
+          break;
+        case "pps":
+          cmp = a.packetsPerSec - b.packetsPerSec;
+          break;
+        case "total":
+          cmp = a.totalBytes - b.totalBytes;
+          break;
+        case "rtt":
+          cmp = a.rttMs - b.rttMs;
+          break;
       }
+      return cmp * sign;
     });
     return filtered;
   }
@@ -241,7 +363,7 @@ export class ProfilerStore {
       if (lg.seq > this.lastLogSeq) {
         this.lastLogSeq = lg.seq;
         this.logs.push(lg);
-        if (this.logs.length > 200) {
+        if (this.logs.length > 250) {
           this.logs.shift();
         }
       }

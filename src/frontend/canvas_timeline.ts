@@ -1,5 +1,6 @@
-import { formatRate } from "./contracts.js";
+import { DIRECTION_COLORS, formatRate } from "./contracts.js";
 import type { ProfilerStore } from "./state.js";
+import type { ZoomController } from "./zoom.js";
 
 const BIN_LABELS = ["<128B", "128-511B", "512-1.2K", "1200B+"] as const;
 const BIN_COLORS = ["#c29b61", "#6a9f7b", "#7f8ab8", "#5b8ab5"] as const;
@@ -10,11 +11,13 @@ export class TimelineChartsView {
   private readonly histCanvas: HTMLCanvasElement;
   private readonly histCtx: CanvasRenderingContext2D;
   private readonly store: ProfilerStore;
+  private readonly zoom: ZoomController;
 
   public constructor(
     waveCanvas: HTMLCanvasElement,
     histCanvas: HTMLCanvasElement,
-    store: ProfilerStore
+    store: ProfilerStore,
+    zoom: ZoomController
   ) {
     this.waveCanvas = waveCanvas;
     this.histCanvas = histCanvas;
@@ -26,6 +29,7 @@ export class TimelineChartsView {
     this.waveCtx = wCtx;
     this.histCtx = hCtx;
     this.store = store;
+    this.zoom = zoom;
   }
 
   public render(): void {
@@ -41,16 +45,21 @@ export class TimelineChartsView {
       return;
     }
 
-    let peak = 10240;
+    const dir = this.store.getDirection();
+    const showIn = dir === "BOTH" || dir === "INGRESS";
+    const showOut = dir === "BOTH" || dir === "EGRESS";
+    const uiScale = this.zoom.getUiScale();
+
+    let peak = 4096;
     for (const pt of history) {
-      if (pt.bytesInPerSec > peak) peak = pt.bytesInPerSec;
-      if (pt.bytesOutPerSec > peak) peak = pt.bytesOutPerSec;
+      if (showIn && pt.bytesInPerSec > peak) peak = pt.bytesInPerSec;
+      if (showOut && pt.bytesOutPerSec > peak) peak = pt.bytesOutPerSec;
     }
     peak *= 1.15;
 
-    const padTop = 22;
-    const padBottom = 14;
-    const plotH = h - padTop - padBottom;
+    const padTop = Math.round(22 * uiScale);
+    const padBottom = 12;
+    const plotH = Math.max(40, h - padTop - padBottom);
 
     ctx.strokeStyle = "rgba(163, 172, 185, 0.12)";
     ctx.lineWidth = 1;
@@ -75,7 +84,7 @@ export class TimelineChartsView {
         else ctx.lineTo(x, y);
       });
       ctx.strokeStyle = stroke;
-      ctx.lineWidth = 1.9;
+      ctx.lineWidth = 2.0;
       ctx.stroke();
 
       const lastX = (startOffset + history.length - 1) * stepX;
@@ -87,18 +96,32 @@ export class TimelineChartsView {
       ctx.fill();
     };
 
-    drawSeries((i) => history[i]?.bytesInPerSec ?? 0, "#6494bf", "rgba(100, 148, 191, 0.18)");
-    drawSeries((i) => history[i]?.bytesOutPerSec ?? 0, "#bf7e64", "rgba(191, 126, 100, 0.16)");
+    if (showIn) {
+      drawSeries((i) => history[i]?.bytesInPerSec ?? 0, DIRECTION_COLORS.ingress, DIRECTION_COLORS.ingressSoft);
+    }
+    if (showOut) {
+      drawSeries((i) => history[i]?.bytesOutPerSec ?? 0, DIRECTION_COLORS.egress, DIRECTION_COLORS.egressSoft);
+    }
 
-    ctx.font = "600 11.5px Consolas, monospace";
+    const fs = Math.round(11 * uiScale);
+    ctx.font = `600 ${fs}px Consolas, monospace`;
     ctx.fillStyle = "#a3acb9";
     ctx.textAlign = "left";
-    ctx.fillText(`PEAK ${formatRate(peak)}`, 10, 15);
+    ctx.fillText(`PEAK ${formatRate(peak)}`, 10, fs + 4);
+
     ctx.textAlign = "right";
-    ctx.fillStyle = "#6494bf";
-    ctx.fillText("↓ IN", w - 58, 15);
-    ctx.fillStyle = "#bf7e64";
-    ctx.fillText("↑ OUT", w - 10, 15);
+    if (showIn && showOut) {
+      ctx.fillStyle = DIRECTION_COLORS.ingress;
+      ctx.fillText("↓ IN", w - 62, fs + 4);
+      ctx.fillStyle = DIRECTION_COLORS.egress;
+      ctx.fillText("↑ OUT", w - 10, fs + 4);
+    } else if (showIn) {
+      ctx.fillStyle = DIRECTION_COLORS.ingress;
+      ctx.fillText("↓ INGRESS ONLY", w - 10, fs + 4);
+    } else {
+      ctx.fillStyle = DIRECTION_COLORS.egress;
+      ctx.fillText("↑ EGRESS ONLY", w - 10, fs + 4);
+    }
 
     ctx.restore();
   }
@@ -108,13 +131,15 @@ export class TimelineChartsView {
     const tick = this.store.getTick();
     const bins = tick ? tick.packetSizeBins : [0, 0, 0, 0];
     const maxBin = Math.max(10, ...bins);
+    const uiScale = this.zoom.getUiScale();
 
-    const padX = 14;
-    const padTop = 22;
-    const padBottom = 22;
-    const barGap = 14;
+    const fs = Math.round(10.5 * uiScale);
+    const padX = 12;
+    const padTop = fs + 10;
+    const padBottom = fs + 12;
+    const barGap = 12;
     const barW = (w - padX * 2 - barGap * 3) / 4;
-    const maxBarH = h - padTop - padBottom;
+    const maxBarH = Math.max(30, h - padTop - padBottom);
 
     for (let i = 0; i < 4; i++) {
       const val = bins[i] ?? 0;
@@ -128,13 +153,13 @@ export class TimelineChartsView {
       ctx.fillStyle = BIN_COLORS[i] ?? "#5b8ab5";
       ctx.fillRect(bx, by, barW, bh);
 
-      ctx.font = "600 11px Consolas, monospace";
+      ctx.font = `600 ${fs}px Consolas, monospace`;
       ctx.textAlign = "center";
       ctx.fillStyle = "#e6e8ec";
-      ctx.fillText(`${val}/s`, bx + barW / 2, Math.max(13, by - 5));
+      ctx.fillText(`${val}/s`, bx + barW / 2, Math.max(fs, by - 4));
 
       ctx.fillStyle = "#949eae";
-      ctx.fillText(BIN_LABELS[i] ?? "", bx + barW / 2, h - 6);
+      ctx.fillText(BIN_LABELS[i] ?? "", bx + barW / 2, h - 5);
     }
 
     ctx.restore();

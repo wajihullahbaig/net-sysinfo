@@ -1,10 +1,12 @@
-import type { TrafficSegment } from "./contracts.js";
+import type { TrafficDirection, TrafficSegment } from "./contracts.js";
 import { ClusterGraphView } from "./canvas_clusters.js";
 import { TimelineChartsView } from "./canvas_timeline.js";
 import { ClusterTreeView } from "./cluster_tree.js";
+import { DiagnosticsPanelView } from "./diagnostics_panel.js";
 import { InspectorView } from "./inspector.js";
 import { LogDrawerView } from "./log_drawer.js";
-import { ProfilerStore, REFRESH_PRESETS_MS, type SortColumn } from "./state.js";
+import { ProfilerStore, REFRESH_PRESETS_MS, type FlowSortColumn } from "./state.js";
+import { ZoomController } from "./zoom.js";
 
 function formatIntervalSec(ms: number): string {
   return ms < 1000 ? `${(ms / 1000).toFixed(2)}s` : `${(ms / 1000).toFixed(1)}s`;
@@ -12,22 +14,42 @@ function formatIntervalSec(ms: number): string {
 
 function bootstrap(): void {
   const store = new ProfilerStore();
+  const zoom = new ZoomController();
 
   const clusterCanvas = document.getElementById("cluster-canvas") as HTMLCanvasElement | null;
   const clusterTooltip = document.getElementById("cluster-tooltip");
   const treeOverlay = document.getElementById("cluster-tree-overlay");
   const waveCanvas = document.getElementById("wave-canvas") as HTMLCanvasElement | null;
   const histCanvas = document.getElementById("hist-canvas") as HTMLCanvasElement | null;
+  const diagModal = document.getElementById("diag-modal");
 
-  if (!clusterCanvas || !clusterTooltip || !treeOverlay || !waveCanvas || !histCanvas) {
+  if (!clusterCanvas || !clusterTooltip || !treeOverlay || !waveCanvas || !histCanvas || !diagModal) {
     throw new Error("Required telemetry UI elements missing");
   }
 
-  const clusterView = new ClusterGraphView(clusterCanvas, clusterTooltip, store);
-  const treeView = new ClusterTreeView(treeOverlay, store);
-  const chartsView = new TimelineChartsView(waveCanvas, histCanvas, store);
-  const inspectorView = new InspectorView(store);
+  const diagView = new DiagnosticsPanelView(diagModal);
+  const onTraceTarget = (target: string): void => diagView.openAndTrace(target);
+
+  const clusterView = new ClusterGraphView(clusterCanvas, clusterTooltip, store, zoom);
+  const treeView = new ClusterTreeView(treeOverlay, store, onTraceTarget);
+  const chartsView = new TimelineChartsView(waveCanvas, histCanvas, store, zoom);
+  const inspectorView = new InspectorView(store, onTraceTarget);
   const logDrawerView = new LogDrawerView(store);
+
+  const syncZoomLabels = (): void => {
+    const uiLbl = document.getElementById("ui-zoom-label");
+    if (uiLbl) uiLbl.textContent = `${zoom.getUiZoomPct()}%`;
+    const cLbl = document.getElementById("canvas-zoom-label");
+    if (cLbl) cLbl.textContent = `${Math.round(zoom.getCanvasZoom() * 100)}%`;
+  };
+  syncZoomLabels();
+
+  zoom.onChange(() => {
+    syncZoomLabels();
+    clusterView.syncLayout();
+    chartsView.render();
+    diagView.refreshMapLayout();
+  });
 
   store.subscribe(() => {
     clusterView.syncLayout();
@@ -37,6 +59,14 @@ function bootstrap(): void {
     logDrawerView.render();
   });
 
+  document.getElementById("btn-zoom-out")?.addEventListener("click", () => zoom.stepUiZoom(-1));
+  document.getElementById("btn-zoom-in")?.addEventListener("click", () => zoom.stepUiZoom(1));
+  document.getElementById("ui-zoom-label")?.addEventListener("click", () => zoom.resetUiZoom());
+
+  document.getElementById("btn-czoom-out")?.addEventListener("click", () => zoom.stepCanvasZoom(0.88));
+  document.getElementById("btn-czoom-in")?.addEventListener("click", () => zoom.stepCanvasZoom(1.14));
+  document.getElementById("btn-czoom-reset")?.addEventListener("click", () => zoom.resetCanvasView());
+
   const slider = document.getElementById("refresh-slider") as HTMLInputElement | null;
   const refreshLabel = document.getElementById("refresh-label");
   const dialCircle = document.getElementById("dial-progress") as SVGCircleElement | null;
@@ -44,23 +74,30 @@ function bootstrap(): void {
   slider?.addEventListener("input", () => {
     const idx = Math.min(REFRESH_PRESETS_MS.length - 1, Math.max(0, Number(slider.value)));
     const ms = REFRESH_PRESETS_MS[idx] ?? 2000;
-    if (refreshLabel) {
-      refreshLabel.textContent = formatIntervalSec(ms);
-    }
+    if (refreshLabel) refreshLabel.textContent = formatIntervalSec(ms);
     store.setRefreshIntervalMs(ms);
   });
 
-  document.getElementById("btn-refresh-now")?.addEventListener("click", () => {
-    store.commitLiveTickNow();
-  });
-
-  document.getElementById("btn-pause")?.addEventListener("click", () => {
-    store.togglePaused();
-  });
+  document.getElementById("btn-refresh-now")?.addEventListener("click", () => store.commitLiveTickNow());
+  document.getElementById("btn-pause")?.addEventListener("click", () => store.togglePaused());
 
   const searchInput = document.getElementById("flow-search") as HTMLInputElement | null;
-  searchInput?.addEventListener("input", () => {
-    store.setSearchQuery(searchInput.value);
+  searchInput?.addEventListener("input", () => store.setSearchQuery(searchInput.value));
+
+  const protoSelect = document.getElementById("flow-proto-filter") as HTMLSelectElement | null;
+  protoSelect?.addEventListener("change", () => {
+    const val = (protoSelect.value as "ALL" | "TCP" | "UDP" | "ICMP") || "ALL";
+    store.setProtocolFilter(val);
+  });
+
+  const activeOnlyChk = document.getElementById("flow-active-only") as HTMLInputElement | null;
+  activeOnlyChk?.addEventListener("change", () => store.setActiveOnly(activeOnlyChk.checked));
+
+  document.querySelectorAll<HTMLButtonElement>("[data-direction]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const dir = (btn.dataset["direction"] ?? "BOTH") as TrafficDirection;
+      store.setDirection(dir);
+    });
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-segment]").forEach((btn) => {
@@ -72,22 +109,34 @@ function bootstrap(): void {
 
   document.querySelectorAll<HTMLElement>("[data-sort]").forEach((th) => {
     th.addEventListener("click", () => {
-      const col = (th.dataset["sort"] ?? "throughput") as SortColumn;
-      document.querySelectorAll("[data-sort]").forEach((el) => el.classList.remove("sorted"));
-      th.classList.add("sorted");
-      store.setSortColumn(col);
+      const col = (th.dataset["sort"] ?? "down") as FlowSortColumn;
+      store.toggleSortColumn(col);
     });
   });
 
   window.addEventListener("keydown", (ev: KeyboardEvent) => {
     if (ev.key === "Escape") {
-      store.clearSelection();
+      if (diagModal.classList.contains("open")) {
+        diagModal.classList.remove("open");
+      } else {
+        store.clearSelection();
+      }
+    } else if (ev.ctrlKey && (ev.key === "=" || ev.key === "+")) {
+      ev.preventDefault();
+      zoom.stepUiZoom(1);
+    } else if (ev.ctrlKey && ev.key === "-") {
+      ev.preventDefault();
+      zoom.stepUiZoom(-1);
+    } else if (ev.ctrlKey && ev.key === "0") {
+      ev.preventDefault();
+      zoom.resetUiZoom();
     }
   });
 
   window.addEventListener("resize", () => {
     clusterView.syncLayout();
     chartsView.render();
+    diagView.refreshMapLayout();
   });
 
   const circumference = 2 * Math.PI * 8;

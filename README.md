@@ -6,7 +6,9 @@ A lightweight, self-contained realtime Windows network traffic profiler and acti
 
 - **Zero Drivers Required:** Uses Windows raw sockets (`SIO_RCVALL`) when run as Administrator to inspect IPv4/TCP/UDP/ICMP headers, TCP flags, packet lengths, DNS queries, and TLS ClientHello SNI hostnames — with automatic unprivileged `iphlpapi` fallback when run as a standard user.
 - **Process & Kernel Telemetry:** Maps active flows to owning `PID` and `.exe` process names (`GetExtendedTcpTable` / `GetExtendedUdpTable`) and reads kernel TCP RTT (`GetPerTcpConnectionEStats`).
-- **Behavioral Activity Clustering & Drill-Down Tree:** Automatically segments live flows into `STREAMING_BULK`, `WEB_API_BURST`, `INTERACTIVE_REALTIME`, and `CONTROL_SIGNALING` across a spacious, zero-overlap Process Map; click any process node to open its interactive `Segment -> Target Cluster -> Socket Flow` tree, and tune snapshot speed anytime with the **UI Refresh Cadence Dial** (`0.25s..10s`, default `2.0s`).
+- **Directional Cluster Map & Drill-Down Tree:** Separates **Ingress (`↓` Steel Blue)** and **Egress (`↑` Muted Copper)** traffic lanes with directional arrowheads and selector modes (`Both`, `Ingress`, `Egress`), persistent **`− / +` UI & Canvas Zoom** (`85%–175%`), and an interactive `Process -> Segment -> Cluster -> Flow` tree.
+- **Global Route Tracer (`tracert`) & URL Connectivity Probe:** Built-in Diagnostics Studio featuring a self-contained **Global Hop Geolocation World Map**, 3-probe per-hop ICMP route telemetry (min/avg/max/jitter, `+Δ` link jump, loss %, PTR hostnames, city/ISP), and a native `WinHTTP` URL timing waterfall (`DNS`, `TCP Connect`, `TLS Handshake`, `HTTP TTFB`).
+- **Sortable, Searchable, Filterable Tables:** Every table (Deep Flow Inspector, Traceroute Hops, URL Probe History, and `spdlog` Console) supports live search, multi-criteria filtering, and ascending/descending column sorting.
 - **Structured `spdlog` Logging:** Multi-sink logging to console, rotating `logs/net-profiler.log`, structured `logs/traffic-events.jsonl`, and an interactive live log drawer inside the UI.
 
 ## Build

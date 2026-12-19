@@ -1,5 +1,7 @@
 export type CaptureMode = "RAW_PACKET" | "IPHLPAPI_FALLBACK";
 
+export type TrafficDirection = "BOTH" | "INGRESS" | "EGRESS";
+
 export type TrafficSegment =
   | "CONTROL_SIGNALING"
   | "INTERACTIVE_REALTIME"
@@ -73,12 +75,70 @@ export interface ProfileTick {
   readonly recentLogs: readonly LogRecord[];
 }
 
+export interface ResolvedTarget {
+  readonly ok: boolean;
+  readonly isIpv6: boolean;
+  readonly input: string;
+  readonly resolvedIp: string;
+  readonly canonicalHost: string;
+  readonly error: string;
+}
+
+export interface TraceHopDetail {
+  readonly ttl: number;
+  readonly reached: boolean;
+  readonly timedOut: boolean;
+  readonly sent: number;
+  readonly received: number;
+  readonly lossPct: number;
+  readonly replyTtl: number;
+  readonly probesMs: readonly [number, number, number];
+  readonly minMs: number;
+  readonly avgMs: number;
+  readonly maxMs: number;
+  readonly jitterMs: number;
+  readonly hasGeo: boolean;
+  readonly lat: number;
+  readonly lon: number;
+  readonly city: string;
+  readonly country: string;
+  readonly isp: string;
+  readonly address: string;
+  readonly hostname: string;
+  readonly zone: string;
+  readonly icmpStatus: string;
+  deltaMs?: number;
+}
+
+export interface UrlProbeResult {
+  readonly ok: boolean;
+  readonly statusCode: number;
+  readonly dnsMs: number;
+  readonly connectMs: number;
+  readonly tlsMs: number;
+  readonly ttfbMs: number;
+  readonly totalMs: number;
+  readonly url: string;
+  readonly resolvedIp: string;
+  readonly statusText: string;
+  readonly serverHeader: string;
+  readonly error: string;
+  timestampMs?: number;
+}
+
 export interface SegmentStyle {
   readonly label: string;
   readonly shortLabel: string;
   readonly color: string;
   readonly glow: string;
 }
+
+export const DIRECTION_COLORS = {
+  ingress: "#6494bf",
+  ingressSoft: "rgba(100, 148, 191, 0.20)",
+  egress: "#bf7e64",
+  egressSoft: "rgba(191, 126, 100, 0.20)"
+} as const;
 
 export const SEGMENT_STYLES: Readonly<Record<TrafficSegment, SegmentStyle>> = {
   STREAMING_BULK: {
@@ -106,6 +166,16 @@ export const SEGMENT_STYLES: Readonly<Record<TrafficSegment, SegmentStyle>> = {
     glow: "rgba(194, 155, 97, 0.18)"
   }
 };
+
+export function directionalRate(
+  bytesIn: number,
+  bytesOut: number,
+  dir: TrafficDirection
+): number {
+  if (dir === "INGRESS") return bytesIn;
+  if (dir === "EGRESS") return bytesOut;
+  return bytesIn + bytesOut;
+}
 
 export function formatRate(bytesPerSec: number): string {
   if (bytesPerSec < 1024) {

@@ -24,17 +24,18 @@ const SEGMENTS_ORDER: readonly TrafficSegment[] = [
 
 export class InspectorView {
   private readonly store: ProfilerStore;
+  private readonly onTraceTarget: (target: string) => void;
 
-  public constructor(store: ProfilerStore) {
+  public constructor(store: ProfilerStore, onTraceTarget: (target: string) => void) {
     this.store = store;
+    this.onTraceTarget = onTraceTarget;
+    this.bindTableActions();
   }
 
   public render(): void {
     const tick = this.store.getTick();
     this.renderStatusHeader();
-    if (!tick) {
-      return;
-    }
+    if (!tick) return;
 
     this.setText("kpi-in-rate", formatRate(tick.totals.bytesInPerSec));
     this.setText("kpi-in-pps", `${tick.totals.packetsInPerSec.toLocaleString()} pkt/s inbound`);
@@ -51,18 +52,11 @@ export class InspectorView {
     this.setText("hdr-uptime", formatUptime(tick.uptimeSec));
 
     this.renderCaptureBadge(tick.captureMode);
-    this.renderSegmentPills();
+    this.renderTogglePills();
     this.renderSegmentBar(tick.segmentBytesPerSec);
     this.renderSelectionPill();
+    this.renderSortHeaders();
     this.renderFlowTable();
-  }
-
-  private renderSegmentPills(): void {
-    const active = this.store.getSegmentFilter();
-    document.querySelectorAll<HTMLButtonElement>("[data-segment]").forEach((btn) => {
-      const seg = btn.dataset["segment"] ?? "ALL";
-      btn.classList.toggle("active", seg === active);
-    });
   }
 
   private renderStatusHeader(): void {
@@ -86,12 +80,40 @@ export class InspectorView {
     if (mode === "RAW_PACKET") {
       badge.className = "badge badge-raw";
       badge.textContent = "RAW PACKET · SIO_RCVALL";
-      badge.title = "Elevated raw IPv4 capture active: inspecting TCP flags, packet lengths, DNS & TLS SNI";
+      badge.title = "Elevated raw IPv4 capture active: inspecting TCP flags, packet sizes, DNS & TLS SNI";
     } else {
       badge.className = "badge badge-fallback";
       badge.textContent = "KERNEL TABLE · IPHLPAPI";
-      badge.title = "Standard user mode: reading Win32 socket tables + NIC counters (run as Administrator for raw packet & TLS SNI inspection)";
+      badge.title = "Standard user mode: reading Win32 socket tables + NIC counters (run as Administrator for raw packet & TLS SNI)";
     }
+  }
+
+  private renderTogglePills(): void {
+    const activeSeg = this.store.getSegmentFilter();
+    document.querySelectorAll<HTMLButtonElement>("[data-segment]").forEach((btn) => {
+      btn.classList.toggle("active", (btn.dataset["segment"] ?? "ALL") === activeSeg);
+    });
+
+    const activeDir = this.store.getDirection();
+    document.querySelectorAll<HTMLButtonElement>("[data-direction]").forEach((btn) => {
+      btn.classList.toggle("active", (btn.dataset["direction"] ?? "BOTH") === activeDir);
+    });
+  }
+
+  private renderSortHeaders(): void {
+    const { column, asc } = this.store.getSortState();
+    document.querySelectorAll<HTMLElement>("[data-sort]").forEach((th) => {
+      const col = th.dataset["sort"] ?? "";
+      const base = th.dataset["label"] ?? th.textContent ?? "";
+      th.dataset["label"] = base;
+      if (col === column) {
+        th.classList.add("sorted");
+        th.textContent = `${base} ${asc ? "▲" : "▼"}`;
+      } else {
+        th.classList.remove("sorted");
+        th.textContent = base;
+      }
+    });
   }
 
   private renderSegmentBar(segBytes: Readonly<Record<TrafficSegment, number>>): void {
@@ -141,36 +163,54 @@ export class InspectorView {
     if (!tbody) return;
 
     const flows = this.store.getFilteredFlows();
+    const dir = this.store.getDirection();
     if (countEl) {
-      countEl.textContent = `${flows.length} shown`;
+      countEl.textContent = `${flows.length} matching`;
     }
 
     if (flows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No flows match current filter</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="10" class="empty-cell">No flows match current search / filter criteria</td></tr>`;
       return;
     }
 
-    const rows = flows.slice(0, 60).map((f) => {
-      const seg = SEGMENT_STYLES[f.segment];
-      const host = escapeHtml(f.domain || f.remoteIp);
-      const endpointSub = `${escapeHtml(f.remoteIp)}:${f.remotePort}`;
-      const flags = f.tcpFlags ? ` <span class="tcp-flags">${escapeHtml(f.tcpFlags)}</span>` : "";
-      const rtt = f.rttMs > 0 ? `${f.rttMs} ms` : "—";
+    const downMuted = dir === "EGRESS" ? " muted-col" : "";
+    const upMuted = dir === "INGRESS" ? " muted-col" : "";
 
-      return (
-        `<tr>` +
-        `<td class="col-proc"><span class="proc-name">${escapeHtml(f.processName)}</span><span class="proc-pid">${f.pid || ""}</span></td>` +
-        `<td class="col-target"><div class="target-host">${host}</div><div class="target-ip">${endpointSub}</div></td>` +
-        `<td><span class="proto-tag">${escapeHtml(f.protocol)}</span>${flags}</td>` +
-        `<td><span class="seg-badge" style="color:${seg.color};border-color:${seg.glow};background:${seg.glow}">${seg.shortLabel}</span></td>` +
-        `<td class="num down-val">${formatRate(f.bytesInPerSec)}</td>` +
-        `<td class="num up-val">${formatRate(f.bytesOutPerSec)}</td>` +
-        `<td class="num meta-val">${f.packetsPerSec}/s · ${formatBytes(f.totalBytes)} · ${rtt}</td>` +
-        `</tr>`
-      );
+    tbody.innerHTML = flows
+      .slice(0, 75)
+      .map((f) => {
+        const seg = SEGMENT_STYLES[f.segment];
+        const rawDomain = f.domain.startsWith("[") && f.domain.endsWith("]") ? f.domain : f.domain || f.remoteIp;
+        const traceHost = f.domain.startsWith("[") ? f.domain : f.remoteIp;
+        const endpointSub = `${escapeHtml(f.remoteIp)}:${f.remotePort}`;
+        const flags = f.tcpFlags ? ` <span class="tcp-flags">${escapeHtml(f.tcpFlags)}</span>` : "";
+        const rtt = f.rttMs > 0 ? `${f.rttMs} ms` : "—";
+
+        return (
+          `<tr>` +
+          `<td><span class="proc-name">${escapeHtml(f.processName)}</span><span class="proc-pid">${f.pid || ""}</span></td>` +
+          `<td><div class="target-host" title="${escapeHtml(rawDomain)}">${escapeHtml(rawDomain)}</div><div class="target-ip">${endpointSub}</div></td>` +
+          `<td><span class="proto-tag">${escapeHtml(f.protocol)}</span>${flags}</td>` +
+          `<td><span class="seg-badge" style="color:${seg.color};border-color:${seg.glow};background:${seg.glow}">${seg.shortLabel}</span></td>` +
+          `<td class="num down-val${downMuted}">${formatRate(f.bytesInPerSec)}</td>` +
+          `<td class="num up-val${upMuted}">${formatRate(f.bytesOutPerSec)}</td>` +
+          `<td class="num meta-val">${f.packetsPerSec}/s</td>` +
+          `<td class="num meta-val">${formatBytes(f.totalBytes)}</td>` +
+          `<td class="num meta-val">${rtt}</td>` +
+          `<td class="num"><button type="button" class="mini-trace-btn" data-flow-trace="${escapeHtml(traceHost)}">Trace</button></td>` +
+          `</tr>`
+        );
+      })
+      .join("");
+  }
+
+  private bindTableActions(): void {
+    document.getElementById("flow-tbody")?.addEventListener("click", (ev: MouseEvent) => {
+      const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-flow-trace]");
+      if (btn?.dataset["flowTrace"]) {
+        this.onTraceTarget(btn.dataset["flowTrace"]);
+      }
     });
-
-    tbody.innerHTML = rows.join("");
   }
 
   private setText(id: string, value: string): void {

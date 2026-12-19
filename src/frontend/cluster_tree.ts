@@ -1,5 +1,6 @@
 import {
   SEGMENT_STYLES,
+  directionalRate,
   formatBytes,
   formatRate,
   type ClusterNode,
@@ -32,11 +33,17 @@ function flowMatchesCluster(flow: FlowRecord, cluster: ClusterNode): boolean {
 export class ClusterTreeView {
   private readonly container: HTMLElement;
   private readonly store: ProfilerStore;
+  private readonly onTraceTarget: (target: string) => void;
   private readonly collapsedKeys = new Set<string>();
 
-  public constructor(container: HTMLElement, store: ProfilerStore) {
+  public constructor(
+    container: HTMLElement,
+    store: ProfilerStore,
+    onTraceTarget: (target: string) => void
+  ) {
     this.container = container;
     this.store = store;
+    this.onTraceTarget = onTraceTarget;
     this.bindEvents();
   }
 
@@ -50,9 +57,16 @@ export class ClusterTreeView {
 
     this.container.classList.add("open");
     const segFilter = this.store.getSegmentFilter();
-    const procClusters = tick.clusters.filter(
-      (c) => c.processName === procName && (segFilter === "ALL" || c.dominantSegment === segFilter)
-    );
+    const dir = this.store.getDirection();
+
+    const procClusters = tick.clusters.filter((c) => {
+      if (c.processName !== procName) return false;
+      if (segFilter !== "ALL" && c.dominantSegment !== segFilter) return false;
+      if (dir === "INGRESS" && c.bytesOutPerSec > 0 && c.bytesInPerSec === 0) return false;
+      if (dir === "EGRESS" && c.bytesInPerSec > 0 && c.bytesOutPerSec === 0) return false;
+      return true;
+    });
+
     const procFlows = tick.flows.filter(
       (f) => f.processName === procName && (segFilter === "ALL" || f.segment === segFilter)
     );
@@ -80,7 +94,10 @@ export class ClusterTreeView {
       const segKey = `seg:${procName}:${seg}`;
       const segCollapsed = this.collapsedKeys.has(segKey);
       const style = SEGMENT_STYLES[seg];
-      const segBps = clusters.reduce((s, c) => s + c.bytesInPerSec + c.bytesOutPerSec, 0);
+      const segBps = clusters.reduce(
+        (s, c) => s + directionalRate(c.bytesInPerSec, c.bytesOutPerSec, dir),
+        0
+      );
       const segFlows = clusters.reduce((s, c) => s + c.flowCount, 0);
 
       treeHtml +=
@@ -99,6 +116,7 @@ export class ClusterTreeView {
           const cCollapsed = this.collapsedKeys.has(cKey);
           const isSelected = activeClusterId === c.id;
           const matchingFlows = procFlows.filter((f) => flowMatchesCluster(f, c));
+          const traceEndpoint = matchingFlows[0]?.remoteIp || c.targetGroup;
           const rttText = c.avgRttMs > 0 ? ` · RTT ${c.avgRttMs} ms` : "";
 
           treeHtml +=
@@ -106,19 +124,27 @@ export class ClusterTreeView {
             `<div class="tree-branch cluster-branch ${isSelected ? "selected" : ""}" data-toggle="${escapeHtml(cKey)}" data-cluster="${escapeHtml(c.id)}">` +
             `<span class="tree-caret">${cCollapsed ? "▸" : "▾"}</span>` +
             `<span class="tree-host">${escapeHtml(c.targetGroup)}</span>` +
-            `<span class="tree-metrics">↓ ${formatRate(c.bytesInPerSec)} · ↑ ${formatRate(c.bytesOutPerSec)} · ${c.flowCount}f${rttText}</span>` +
+            `<span class="tree-metrics">` +
+            `<span class="down-val">↓ ${formatRate(c.bytesInPerSec)}</span> · ` +
+            `<span class="up-val">↑ ${formatRate(c.bytesOutPerSec)}</span> · ${c.flowCount}f${rttText}` +
+            `</span>` +
+            `<button type="button" class="mini-trace-btn" data-trace="${escapeHtml(traceEndpoint)}">Trace</button>` +
             `</div>`;
 
           if (!cCollapsed && matchingFlows.length > 0) {
             treeHtml += `<div class="tree-leaves">`;
-            for (const f of matchingFlows.slice(0, 20)) {
+            for (const f of matchingFlows.slice(0, 24)) {
               const flags = f.tcpFlags ? ` [${escapeHtml(f.tcpFlags)}]` : "";
               const fRtt = f.rttMs > 0 ? ` · ${f.rttMs} ms` : "";
               treeHtml +=
                 `<div class="tree-leaf">` +
                 `<span class="leaf-proto">${escapeHtml(f.protocol)}${flags}</span>` +
-                `<span class="leaf-ep">:${f.localPort} → ${escapeHtml(f.remoteIp)}:${f.remotePort}</span>` +
-                `<span class="leaf-rate">↓ ${formatRate(f.bytesInPerSec)} ↑ ${formatRate(f.bytesOutPerSec)} · ${formatBytes(f.totalBytes)}${fRtt}</span>` +
+                `<span class="leaf-ep">:${f.localPort} ⇄ ${escapeHtml(f.remoteIp)}:${f.remotePort}</span>` +
+                `<span class="leaf-rate">` +
+                `<span class="down-val">↓ ${formatRate(f.bytesInPerSec)}</span> ` +
+                `<span class="up-val">↑ ${formatRate(f.bytesOutPerSec)}</span> · ${formatBytes(f.totalBytes)}${fRtt}` +
+                `</span>` +
+                `<button type="button" class="mini-trace-btn" data-trace="${escapeHtml(f.remoteIp)}">Trace</button>` +
                 `</div>`;
             }
             treeHtml += `</div>`;
@@ -131,16 +157,16 @@ export class ClusterTreeView {
     }
 
     if (treeHtml.length === 0) {
-      treeHtml = `<div class="tree-empty">No active clusters for ${escapeHtml(procName)} under current segment filter.</div>`;
+      treeHtml = `<div class="tree-empty">No active clusters for ${escapeHtml(procName)} under current direction/segment filter.</div>`;
     }
 
     this.container.innerHTML =
       `<div class="tree-overlay-header">` +
       `<div class="tree-root-info">` +
-      `<button type="button" class="action-btn tree-back-btn" data-close-tree="1">← Cluster Map</button>` +
+      `<button type="button" class="action-btn" data-close-tree="1">← Cluster Map</button>` +
       `<span class="tree-proc-title">${escapeHtml(procName)}</span>` +
       `<span class="meta-chip">${pid > 0 ? `PID ${pid}` : "Kernel"}</span>` +
-      `<span class="meta-chip">↓ ${formatRate(totalIn)} · ↑ ${formatRate(totalOut)}</span>` +
+      `<span class="meta-chip"><span class="down-val">↓ ${formatRate(totalIn)}</span> · <span class="up-val">↑ ${formatRate(totalOut)}</span></span>` +
       `<span class="meta-chip">${procClusters.length} clusters · ${procFlows.length} flows</span>` +
       `</div>` +
       `<div class="tree-root-actions">` +
@@ -155,6 +181,14 @@ export class ClusterTreeView {
     this.container.addEventListener("click", (ev: MouseEvent) => {
       const target = ev.target as HTMLElement | null;
       if (!target) return;
+
+      const traceBtn = target.closest<HTMLElement>("[data-trace]");
+      if (traceBtn) {
+        ev.stopPropagation();
+        const ep = traceBtn.dataset["trace"];
+        if (ep) this.onTraceTarget(ep);
+        return;
+      }
 
       if (target.closest("[data-close-tree]")) {
         this.store.clearSelection();

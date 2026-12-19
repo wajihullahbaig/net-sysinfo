@@ -11,10 +11,15 @@ const outHeader = path.join(rootDir, "build", "generated", "embedded_ui.hpp");
 
 const moduleOrder = [
   "contracts.js",
+  "zoom.js",
   "state.js",
+  "canvas_conduits.js",
   "canvas_clusters.js",
   "cluster_tree.js",
   "canvas_timeline.js",
+  "world_map_data.js",
+  "world_map.js",
+  "diagnostics_panel.js",
   "inspector.js",
   "log_drawer.js",
   "app.js"
@@ -34,7 +39,8 @@ new vm.Script(bundledJs, { filename: "embedded-bundle.js" });
 
 const css = [
   fs.readFileSync(path.join(frontendDir, "styles.css"), "utf8"),
-  fs.readFileSync(path.join(frontendDir, "styles_tree.css"), "utf8")
+  fs.readFileSync(path.join(frontendDir, "styles_tree.css"), "utf8"),
+  fs.readFileSync(path.join(frontendDir, "styles_diag.css"), "utf8")
 ].join("\n");
 const htmlTemplate = fs.readFileSync(path.join(frontendDir, "index.html"), "utf8");
 

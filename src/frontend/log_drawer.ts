@@ -16,8 +16,6 @@ function formatClock(epochMs: number): string {
 export class LogDrawerView {
   private readonly store: ProfilerStore;
   private open = false;
-  private renderedCount = -1;
-  private lastTopSeq = -1;
 
   public constructor(store: ProfilerStore) {
     this.store = store;
@@ -30,23 +28,24 @@ export class LogDrawerView {
     if (badge) {
       badge.textContent = String(logs.length);
     }
+    const sortBtn = document.getElementById("btn-log-sort");
+    if (sortBtn) {
+      sortBtn.textContent = this.store.isLogNewestFirst() ? "Time ▼" : "Time ▲";
+    }
     if (!this.open) {
       return;
     }
 
-    const topSeq = logs[logs.length - 1]?.seq ?? 0;
-    if (logs.length === this.renderedCount && topSeq === this.lastTopSeq) {
-      return;
-    }
-    this.renderedCount = logs.length;
-    this.lastTopSeq = topSeq;
-
     const container = document.getElementById("log-entries");
     if (!container) return;
 
-    const lines = logs
-      .slice(-80)
-      .reverse()
+    if (logs.length === 0) {
+      container.innerHTML = `<div class="empty-cell">No log entries match current filter</div>`;
+      return;
+    }
+
+    container.innerHTML = logs
+      .slice(0, 100)
       .map((lg) => {
         const lvlClass = `lvl-${lg.level.toLowerCase()}`;
         return (
@@ -57,9 +56,8 @@ export class LogDrawerView {
           `<span class="log-msg">${escapeHtml(lg.message)}</span>` +
           `</div>`
         );
-      });
-
-    container.innerHTML = lines.join("");
+      })
+      .join("");
   }
 
   private bindControls(): void {
@@ -67,18 +65,27 @@ export class LogDrawerView {
     const drawer = document.getElementById("log-drawer");
     toggleBtn?.addEventListener("click", () => {
       this.open = !this.open;
-      if (drawer) {
-        drawer.classList.toggle("open", this.open);
-      }
-      this.renderedCount = -1;
+      drawer?.classList.toggle("open", this.open);
       this.render();
     });
 
-    const filterSelect = document.getElementById("log-level-select") as HTMLSelectElement | null;
-    filterSelect?.addEventListener("change", () => {
-      const val = filterSelect.value === "WARN" ? "WARN" : "ALL";
-      this.renderedCount = -1;
-      this.store.setLogLevelFilter(val);
+    const levelSelect = document.getElementById("log-level-select") as HTMLSelectElement | null;
+    levelSelect?.addEventListener("change", () => {
+      this.store.setLogFilters({ level: levelSelect.value === "WARN" ? "WARN" : "ALL" });
+    });
+
+    const tagSelect = document.getElementById("log-tag-select") as HTMLSelectElement | null;
+    tagSelect?.addEventListener("change", () => {
+      this.store.setLogFilters({ tag: tagSelect.value || "ALL" });
+    });
+
+    const searchInput = document.getElementById("log-search-input") as HTMLInputElement | null;
+    searchInput?.addEventListener("input", () => {
+      this.store.setLogFilters({ query: searchInput.value });
+    });
+
+    document.getElementById("btn-log-sort")?.addEventListener("click", () => {
+      this.store.setLogFilters({ newestFirst: !this.store.isLogNewestFirst() });
     });
   }
 }

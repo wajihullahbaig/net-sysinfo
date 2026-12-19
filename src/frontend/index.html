@@ -12,10 +12,15 @@
       <div class="brand-group">
         <span id="live-dot" class="status-dot live"></span>
         <span class="brand-title">NET-SYSINFO</span>
-        <span class="brand-sub">WINDOWS TRAFFIC PROFILER</span>
         <span id="capture-badge" class="badge badge-raw">INITIALIZING</span>
         <span class="meta-chip">NIC <b id="hdr-ip">0.0.0.0</b></span>
         <span class="meta-chip">UP <b id="hdr-uptime">00:00</b></span>
+
+        <div class="dir-filters" title="Filter visualization and tables by traffic direction">
+          <button type="button" class="pill-btn active" data-direction="BOTH">⇅ Both</button>
+          <button type="button" class="pill-btn dir-in" data-direction="INGRESS">↓ Ingress</button>
+          <button type="button" class="pill-btn dir-out" data-direction="EGRESS">↑ Egress</button>
+        </div>
       </div>
 
       <div class="controls-group">
@@ -27,31 +32,35 @@
           <button type="button" class="pill-btn" data-segment="CONTROL_SIGNALING">Control</button>
         </div>
 
-        <input id="flow-search" class="search-input" type="search" placeholder="Filter process, domain, IP..." />
-
-        <div class="refresh-dial" title="Control UI snapshot refresh speed (0.25s to 10s)">
+        <div class="refresh-dial" title="Adjust UI snapshot refresh cadence (0.25s to 10s)">
           <svg class="dial-ring" viewBox="0 0 22 22">
             <circle class="dial-track" cx="11" cy="11" r="8"></circle>
             <circle id="dial-progress" class="dial-progress" cx="11" cy="11" r="8"></circle>
           </svg>
-          <span class="dial-caption">Cadence</span>
           <input id="refresh-slider" class="dial-slider" type="range" min="0" max="6" step="1" value="3" />
           <span id="refresh-label" class="dial-value">2.0s</span>
-          <button type="button" id="btn-refresh-now" class="icon-btn" title="Refresh UI snapshot now">⟳</button>
+          <button type="button" id="btn-refresh-now" class="icon-btn" title="Refresh snapshot now">⟳</button>
         </div>
 
+        <div class="zoom-group" title="Adjust UI & font scale (Ctrl - / Ctrl + / Click % to reset)">
+          <button type="button" id="btn-zoom-out" class="icon-btn" aria-label="Zoom out">−</button>
+          <button type="button" id="ui-zoom-label" class="zoom-readout">115%</button>
+          <button type="button" id="btn-zoom-in" class="icon-btn" aria-label="Zoom in">+</button>
+        </div>
+
+        <button type="button" id="btn-open-diag" class="action-btn accent-btn">Diagnostics (Tracert / URL)</button>
         <button type="button" id="btn-pause" class="action-btn">⏸ Pause</button>
       </div>
     </header>
 
     <section class="kpi-strip">
       <div class="kpi-card">
-        <span class="kpi-label">Ingress Throughput</span>
+        <span class="kpi-label">↓ Ingress Throughput</span>
         <span id="kpi-in-rate" class="kpi-value steel">0 B/s</span>
         <span id="kpi-in-pps" class="kpi-sub">0 pkt/s inbound</span>
       </div>
       <div class="kpi-card">
-        <span class="kpi-label">Egress Throughput</span>
+        <span class="kpi-label">↑ Egress Throughput</span>
         <span id="kpi-out-rate" class="kpi-value copper">0 B/s</span>
         <span id="kpi-out-pps" class="kpi-sub">0 pkt/s outbound</span>
       </div>
@@ -75,15 +84,21 @@
     <main class="workspace">
       <section class="panel">
         <div class="panel-header">
-          <span>ACTIVITY CLUSTERS &amp; PROCESS TREE</span>
-          <div style="display:flex;align-items:center;gap:10px;">
+          <span>DIRECTIONAL ACTIVITY CLUSTERS &amp; PROCESS TREE</span>
+          <div class="header-tools">
             <span id="selection-pill" class="selection-pill"></span>
-            <span class="panel-hint">Click any process node to explore its endpoint tree</span>
+            <span class="panel-hint">Wheel to zoom · Drag to pan · Click node for tree</span>
           </div>
         </div>
         <div class="cluster-stage">
           <canvas id="cluster-canvas"></canvas>
           <div id="cluster-tooltip" class="cluster-tooltip"></div>
+          <div class="canvas-zoom-bar">
+            <button type="button" id="btn-czoom-out" class="icon-btn" title="Zoom out map">−</button>
+            <span id="canvas-zoom-label" class="canvas-zoom-text">100%</span>
+            <button type="button" id="btn-czoom-in" class="icon-btn" title="Zoom in map">+</button>
+            <button type="button" id="btn-czoom-reset" class="icon-btn" title="Reset map view">⟲</button>
+          </div>
           <div id="cluster-tree-overlay" class="cluster-tree-overlay"></div>
         </div>
       </section>
@@ -92,7 +107,7 @@
         <div class="charts-row">
           <section class="panel">
             <div class="panel-header">
-              <span>60S THROUGHPUT TIMELINE</span>
+              <span>60S DIRECTIONAL THROUGHPUT</span>
             </div>
             <canvas id="wave-canvas" class="chart-canvas"></canvas>
           </section>
@@ -105,21 +120,34 @@
         </div>
 
         <section class="panel" style="flex:1;">
-          <div class="panel-header">
+          <div class="panel-header flow-header-bar">
             <span>DEEP FLOW INSPECTOR</span>
-            <span id="flow-count" class="panel-hint">0 shown</span>
+            <div class="header-tools">
+              <input id="flow-search" class="search-input" type="search" placeholder="Search process, domain, IP, port..." />
+              <select id="flow-proto-filter" class="compact-select">
+                <option value="ALL">All Protos</option>
+                <option value="TCP">TCP</option>
+                <option value="UDP">UDP</option>
+                <option value="ICMP">ICMP</option>
+              </select>
+              <label class="chk-label"><input id="flow-active-only" type="checkbox" /> Active &gt; 0</label>
+              <span id="flow-count" class="panel-hint">0 matching</span>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th data-sort="process">Process</th>
-                  <th>Target Endpoint</th>
-                  <th>Proto</th>
-                  <th>Segment</th>
-                  <th class="num sorted" data-sort="throughput">Down/s</th>
-                  <th class="num" data-sort="throughput">Up/s</th>
-                  <th class="num" data-sort="total">PPS · Total · RTT</th>
+                  <th data-sort="target">Target Endpoint</th>
+                  <th data-sort="proto">Proto</th>
+                  <th data-sort="segment">Segment</th>
+                  <th class="num sorted" data-sort="down">Down/s</th>
+                  <th class="num" data-sort="up">Up/s</th>
+                  <th class="num" data-sort="pps">PPS</th>
+                  <th class="num" data-sort="total">Total</th>
+                  <th class="num" data-sort="rtt">RTT</th>
+                  <th class="num">Route</th>
                 </tr>
               </thead>
               <tbody id="flow-tbody"></tbody>
@@ -131,20 +159,141 @@
 
     <footer id="log-drawer" class="log-drawer">
       <div class="log-drawer-bar">
-        <div style="display:flex;align-items:center;gap:10px;">
+        <div class="header-tools">
           <button type="button" id="btn-toggle-logs" class="action-btn">
             spdlog Stream (<span id="log-count-badge">0</span>)
           </button>
           <span class="panel-hint">logs/net-profiler.log · logs/traffic-events.jsonl</span>
         </div>
-        <select id="log-level-select" class="action-btn">
-          <option value="ALL">All Levels</option>
-          <option value="WARN">Warn &amp; Error</option>
-        </select>
+        <div class="header-tools">
+          <input id="log-search-input" class="search-input compact-search" type="search" placeholder="Search logs..." />
+          <select id="log-tag-select" class="compact-select">
+            <option value="ALL">All Tags</option>
+            <option value="CAPTURE">CAPTURE</option>
+            <option value="SNI">SNI</option>
+            <option value="DIAG">DIAG</option>
+            <option value="SERVER">SERVER</option>
+            <option value="APP">APP</option>
+          </select>
+          <select id="log-level-select" class="compact-select">
+            <option value="ALL">All Levels</option>
+            <option value="WARN">Warn &amp; Error</option>
+          </select>
+          <button type="button" id="btn-log-sort" class="action-btn">Time ▼</button>
+        </div>
       </div>
       <div id="log-entries" class="log-entries"></div>
     </footer>
   </div>
+
+  <div id="diag-modal" class="diag-modal">
+    <div class="diag-dialog">
+      <div class="diag-header">
+        <div class="header-tools">
+          <span class="brand-title">NETWORK DIAGNOSTICS</span>
+          <button type="button" class="pill-btn active" data-diag-tab="tracert">Global Route Tracer (tracert)</button>
+          <button type="button" class="pill-btn" data-diag-tab="probe">URL Connectivity Probe</button>
+        </div>
+        <button type="button" id="btn-close-diag" class="action-btn">✕ Close</button>
+      </div>
+
+      <div id="diag-pane-tracert" class="diag-pane">
+        <div class="diag-toolbar">
+          <input id="diag-trace-input" class="search-input wide-input" type="text" value="1.1.1.1" placeholder="Enter hostname or IPv4/IPv6 (e.g. github.com, 8.8.8.8)..." />
+          <select id="diag-max-hops" class="compact-select">
+            <option value="16">Max 16 Hops</option>
+            <option value="20" selected>Max 20 Hops</option>
+            <option value="30">Max 30 Hops</option>
+          </select>
+          <button type="button" id="btn-run-trace" class="action-btn accent-btn">Run Trace</button>
+          <button type="button" id="btn-stop-trace" class="action-btn" disabled>Stop</button>
+          <span id="diag-trace-status" class="panel-hint">Ready to trace route hops</span>
+        </div>
+
+        <div id="trace-summary-chips" class="header-tools"></div>
+
+        <div class="trace-map-box">
+          <canvas id="trace-map-canvas"></canvas>
+          <div id="trace-map-tooltip" class="cluster-tooltip"></div>
+        </div>
+
+        <div class="diag-filter-row">
+          <span class="panel-hint">DETAILED HOP TELEMETRY (3 ICMP PROBES / HOP)</span>
+          <div class="header-tools">
+            <input id="hop-search-input" class="search-input" type="search" placeholder="Search hop IP, hostname, city, ISP..." />
+            <select id="hop-filter-select" class="compact-select">
+              <option value="ALL">All Hops</option>
+              <option value="RESPONDING">Responding Only</option>
+              <option value="HIGH_DELTA">High Link Jump (+10ms+)</option>
+              <option value="LOSS">Packet Loss / Filtered</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="num sorted" data-hop-sort="ttl">Hop</th>
+                <th data-hop-sort="zone">Zone</th>
+                <th data-hop-sort="host">Router Host / IP</th>
+                <th data-hop-sort="geo">Location &amp; ISP</th>
+                <th class="num">Probes (1/2/3)</th>
+                <th class="num" data-hop-sort="avg">Avg RTT</th>
+                <th class="num" data-hop-sort="delta">+Δ Link</th>
+                <th class="num" data-hop-sort="jitter">Min / Max / Jitter</th>
+                <th data-hop-sort="loss">Loss &amp; Status</th>
+              </tr>
+            </thead>
+            <tbody id="trace-hops-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="diag-pane-probe" class="diag-pane" style="display:none;">
+        <div class="diag-toolbar">
+          <input id="diag-probe-input" class="search-input wide-input" type="text" value="https://github.com" placeholder="Enter URL (e.g. https://github.com, https://cloudflare.com)..." />
+          <button type="button" id="btn-run-probe" class="action-btn accent-btn">Test Connectivity</button>
+          <span class="panel-hint">Presets:</span>
+          <button type="button" class="pill-btn" data-preset-url="https://www.cloudflare.com">Cloudflare</button>
+          <button type="button" class="pill-btn" data-preset-url="https://github.com">GitHub</button>
+          <button type="button" class="pill-btn" data-preset-url="https://www.google.com">Google</button>
+        </div>
+
+        <div id="probe-latest-card" class="probe-card"></div>
+
+        <div class="diag-filter-row">
+          <span class="panel-hint">SESSION PROBE HISTORY</span>
+          <div class="header-tools">
+            <input id="probe-search-input" class="search-input" type="search" placeholder="Search probed URL, IP, status..." />
+            <select id="probe-filter-select" class="compact-select">
+              <option value="ALL">All Results</option>
+              <option value="OK">Reachable (HTTP)</option>
+              <option value="ERR">Failed Only</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-probe-sort="url">URL &amp; Resolved IP</th>
+                <th data-probe-sort="status">HTTP</th>
+                <th class="num" data-probe-sort="dns">DNS</th>
+                <th class="num" data-probe-sort="connect">TCP Connect</th>
+                <th class="num" data-probe-sort="tls">TLS</th>
+                <th class="num" data-probe-sort="ttfb">TTFB</th>
+                <th class="num sorted" data-probe-sort="total">Total</th>
+              </tr>
+            </thead>
+            <tbody id="probe-history-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>/*__INLINE_JS__*/</script>
 </body>
 </html>
