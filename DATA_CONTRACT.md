@@ -22,10 +22,10 @@ This document specifies all internal and external data structures flowing from W
    - DNS-port packets (`53`, `5353`) carry the *queried* name while the remote IP is the resolver, so they never mark an IP as wire-named.
 
 3. **Flow URL (`FlowSnapshot.url`)**
-   - Only built from **wire-observed** names (TLS SNI or HTTP `Host`); PTR reverse-DNS names are never turned into URLs.
+   - Built from **wire-observed** names: TLS ClientHello SNI (IPv4 & IPv6), plaintext HTTP `Host`, and DNS response `A`/`AAAA` answer records (associating the queried domain with resolved IPv4 & IPv6 addresses so QUIC/HTTP3 UDP 443 and IPv6 flows also show `https://<domain>`). PTR reverse-DNS names are never turned into URLs.
    - Plaintext HTTP with an observed request path: `http://<host>[:port]/<path>`.
-   - HTTPS (TCP `443`/`8443`) or QUIC (UDP `443`): `https://<sni-host>` — paths are encrypted and cannot be observed.
-   - Empty string when no wire-observed name exists (always the case in `IPHLPAPI_FALLBACK` mode, which has no packet payload access).
+   - HTTPS (TCP `443`/`8443`) or QUIC (UDP `443`): `https://<host>` — paths are encrypted inside TLS and cannot be observed.
+   - Empty string when no wire-observed name exists (always the case in `IPHLPAPI_FALLBACK` mode without Administrator elevation).
 
 ---
 

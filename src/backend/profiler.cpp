@@ -130,6 +130,9 @@ void FlowProfiler::ingest_packet(const PacketSample& pkt) {
         auto& entry = flows_[pkt.key];
         entry.key = pkt.key;
         entry.last_seen_ms = pkt.timestamp_ms;
+        if (pkt.remote_ip_str[0] != '\0') {
+            entry.remote_ip_str.assign(pkt.remote_ip_str);
+        }
         if (pkt.is_outbound) {
             entry.window_bytes_out += pkt.packet_bytes;
             ++window_pkts_out_;
@@ -157,6 +160,15 @@ void FlowProfiler::ingest_packet(const PacketSample& pkt) {
     if (newly_named && pkt.key.remote_port == 443) {
         logger::info("SNI", "Observed TLS host " + discovered_host + " (" + format_ipv4_host(pkt.key.remote_ip) + ")");
     }
+}
+
+void FlowProfiler::ingest_dns_answer(const DnsAnswerBinding& ans) {
+    if (ans.ip_key == 0 || ans.domain[0] == '\0') return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (ip_domains_.size() > 4096) ip_domains_.clear();
+    if (wire_named_ips_.size() > 4096) wire_named_ips_.clear();
+    ip_domains_[ans.ip_key] = ans.domain;
+    wire_named_ips_.insert(ans.ip_key);
 }
 
 void FlowProfiler::update_fallback_flows(double dt_sec, uint32_t local_ip, const ProcessMapper& proc_mapper,
@@ -205,7 +217,8 @@ void FlowProfiler::update_fallback_flows(double dt_sec, uint32_t local_ip, const
             entry.window_packets = win_bytes > 0 ? static_cast<uint32_t>(std::max<uint64_t>(1, win_bytes / 900)) : 0;
 
             if (!s.ipv6_label.empty()) {
-                entry.domain = s.ipv6_label;
+                entry.remote_ip_str = s.ipv6_label;
+                if (entry.domain.empty()) entry.domain = s.ipv6_label;
             } else if (ip_domains_.find(s.key.remote_ip) == ip_domains_.end()) {
                 rdns_candidates.push_back(s.key.remote_ip);
             }
@@ -285,7 +298,7 @@ ProfileTick FlowProfiler::build_tick(CaptureMode mode, uint32_t local_ip, const 
             entry.window_bytes_out = 0;
             entry.window_packets = 0;
 
-            if (entry.domain.empty()) {
+            if (entry.domain.empty() || entry.domain.front() == '[') {
                 const auto dit = ip_domains_.find(entry.key.remote_ip);
                 if (dit != ip_domains_.end()) {
                     entry.domain = dit->second;
@@ -294,6 +307,9 @@ ProfileTick FlowProfiler::build_tick(CaptureMode mode, uint32_t local_ip, const 
 
             FlowSnapshot snap;
             snap.key = entry.key;
+            snap.remote_ip_str = entry.remote_ip_str.empty()
+                                     ? format_ipv4_host(entry.key.remote_ip)
+                                     : entry.remote_ip_str;
             snap.domain = entry.domain;
             snap.target_group = compute_target_group(entry.domain, entry.key.remote_ip);
 
@@ -323,18 +339,11 @@ ProfileTick FlowProfiler::build_tick(CaptureMode mode, uint32_t local_ip, const 
             }
 
             snap.segment = classify_flow_segment(snap);
-            const std::string geo_ip = (!entry.domain.empty() && entry.domain.front() == '[')
-                                           ? entry.domain
-                                           : format_ipv4_host(entry.key.remote_ip);
-            if (const GeoLocation g = geoip_lookup_cached(geo_ip, entry.domain); g.valid) {
-                snap.has_geo = true;
-                snap.geo_lat = g.lat;
-                snap.geo_lon = g.lon;
-                snap.geo_city = g.city;
-                snap.geo_country = g.country;
-                snap.geo_isp = g.isp;
+            if (const GeoLocation g = geoip_lookup_cached(snap.remote_ip_str, entry.domain); g.valid) {
+                snap.has_geo = true; snap.geo_lat = g.lat; snap.geo_lon = g.lon;
+                snap.geo_city = g.city; snap.geo_country = g.country; snap.geo_isp = g.isp;
             } else {
-                geoip_enqueue_async(geo_ip);
+                geoip_enqueue_async(snap.remote_ip_str);
             }
             tick.total_bytes_in_per_sec += snap.bytes_in_per_sec;
             tick.total_bytes_out_per_sec += snap.bytes_out_per_sec;

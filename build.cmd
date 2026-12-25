@@ -39,6 +39,7 @@ cl.exe /nologo /std:c++20 /O2 /MT /EHsc /utf-8 /W4 ^
     /Fe"%~dp0net-profiler.exe" ^
     "%~dp0src\backend\main.cpp" ^
     "%~dp0src\backend\logger.cpp" ^
+    "%~dp0src\backend\packet_parse.cpp" ^
     "%~dp0src\backend\capture.cpp" ^
     "%~dp0src\backend\process_map.cpp" ^
     "%~dp0src\backend\profiler.cpp" ^

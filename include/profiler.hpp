@@ -24,6 +24,7 @@ public:
     FlowProfiler& operator=(const FlowProfiler&) = delete;
 
     void ingest_packet(const PacketSample& pkt);
+    void ingest_dns_answer(const DnsAnswerBinding& ans);
     ProfileTick build_tick(CaptureMode mode, uint32_t local_ip, const ProcessMapper& proc_mapper);
 
 private:
@@ -44,6 +45,7 @@ private:
         uint64_t prev_kernel_out = 0;
         bool has_prev_kernel = false;
         bool domain_from_wire = false;
+        std::string remote_ip_str;
         std::string domain;
         std::string http_path;
     };

@@ -153,13 +153,7 @@ void ProcessMapper::refresh(bool try_enable_estats) {
                     continue;
                 }
 
-                uint32_t synthetic_ip = 2166136261U;
-                for (uint8_t b : row.ucRemoteAddr) {
-                    synthetic_ip = (synthetic_ip ^ b) * 16777619U;
-                }
-                if (synthetic_ip == 0 || synthetic_ip == 0x7F000001U) {
-                    synthetic_ip = 0xFE000001U;
-                }
+                const uint32_t synthetic_ip = hash_ipv6_key(row.ucRemoteAddr);
 
                 char ip6_text[INET6_ADDRSTRLEN]{};
                 inet_ntop(AF_INET6, r6, ip6_text, sizeof(ip6_text));

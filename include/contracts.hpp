@@ -75,8 +75,17 @@ struct PacketSample {
     uint8_t tcp_flags = 0;
     uint8_t ttl = 0;
     bool is_outbound = false;
+    bool is_ipv6 = false;
+    char remote_ip_str[64]{};
     char hostname[128]{};
     char http_path[192]{};
+};
+
+struct DnsAnswerBinding {
+    uint32_t ip_key = 0;
+    bool is_ipv6 = false;
+    char ip_str[64]{};
+    char domain[128]{};
 };
 
 struct ProcessSocketRecord {
@@ -95,6 +104,7 @@ struct FlowSnapshot {
     FlowKey key{};
     uint32_t pid = 0;
     std::string process_name;
+    std::string remote_ip_str;
     std::string domain;
     std::string target_group;
     std::string url;
@@ -208,6 +218,14 @@ inline const char* protocol_to_string(uint8_t proto) noexcept {
         case 1:  return "ICMP";
         default: return "OTHER";
     }
+}
+
+inline uint32_t hash_ipv6_key(const uint8_t bytes[16]) noexcept {
+    uint32_t h = 2166136261U;
+    for (int i = 0; i < 16; ++i) {
+        h = (h ^ bytes[i]) * 16777619U;
+    }
+    return (h == 0 || h == 0x7F000001U) ? 0xFE000001U : h;
 }
 
 inline std::string format_ipv4_host(uint32_t ip) {

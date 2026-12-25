@@ -139,9 +139,10 @@ int main(int argc, char* argv[]) {
         std::lock_guard<std::mutex> lock(capture_switch_mutex);
         active_ip.store(ip);
         server.set_active_ip(ip);
-        const bool ok = capturer.start(ip, [&profiler](const netprof::PacketSample& pkt) {
-            profiler.ingest_packet(pkt);
-        });
+        const bool ok = capturer.start(
+            ip,
+            [&profiler](const netprof::PacketSample& pkt) { profiler.ingest_packet(pkt); },
+            [&profiler](const netprof::DnsAnswerBinding& ans) { profiler.ingest_dns_answer(ans); });
         raw_active.store(ok);
         netprof::logger::info("APP", "Active adapter set to " + netprof::format_ipv4_host(ip) +
                                      (ok ? " (RAW_PACKET)" : " (IPHLPAPI_FALLBACK)"));

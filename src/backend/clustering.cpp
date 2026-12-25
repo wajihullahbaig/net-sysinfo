@@ -255,7 +255,7 @@ std::string serialize_tick_json(const ProfileTick& tick) {
         if (i > 0) j.push_back(',');
         const auto& f = tick.flows[i];
         const std::string lip = format_ipv4_host(f.key.local_ip);
-        const std::string rip = format_ipv4_host(f.key.remote_ip);
+        const std::string rip = f.remote_ip_str.empty() ? format_ipv4_host(f.key.remote_ip) : f.remote_ip_str;
         const std::string fid = std::to_string(f.key.protocol) + ":" + lip + ":" +
                                 std::to_string(f.key.local_port) + "-" + rip + ":" +
                                 std::to_string(f.key.remote_port);
