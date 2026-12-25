@@ -4,6 +4,7 @@
 #include "capture.hpp"
 #include "clustering.hpp"
 #include "contracts.hpp"
+#include "geoip.hpp"
 #include "logger.hpp"
 #include "process_map.hpp"
 #include "profiler.hpp"
@@ -115,6 +116,7 @@ int main(int argc, char* argv[]) {
     }
 
     SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
+    netprof::geoip_start();
 
     netprof::HttpSseServer server;
     if (!server.start(cfg.http_port)) {
@@ -187,6 +189,7 @@ int main(int argc, char* argv[]) {
 
     capturer.stop();
     server.stop();
+    netprof::geoip_stop();
     netprof::logger::info("APP", "Shutdown complete");
     netprof::logger::shutdown();
     WSACleanup();

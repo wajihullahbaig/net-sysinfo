@@ -1,5 +1,5 @@
 import type { TraceHopDetail } from "./contracts.js";
-import { WORLD_LANDMASSES } from "./world_map_data.js";
+import { MAP_MAX_LAT, MAP_MIN_LAT, WORLD_LANDMASSES } from "./world_map_data.js";
 
 interface GeoStop {
   readonly lat: number;
@@ -16,9 +16,6 @@ interface GeoStop {
   screenX: number;
   screenY: number;
 }
-
-const MIN_LAT = -58;
-const MAX_LAT = 80;
 
 function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -67,9 +64,9 @@ export class TraceWorldMap {
   }
 
   private project(lon: number, lat: number, w: number, h: number): { x: number; y: number } {
-    const clampedLat = Math.min(MAX_LAT, Math.max(MIN_LAT, lat));
+    const clampedLat = Math.min(MAP_MAX_LAT, Math.max(MAP_MIN_LAT, lat));
     const x = ((lon + 180) / 360) * w;
-    const y = ((MAX_LAT - clampedLat) / (MAX_LAT - MIN_LAT)) * h;
+    const y = ((MAP_MAX_LAT - clampedLat) / (MAP_MAX_LAT - MAP_MIN_LAT)) * h;
     return { x, y };
   }
 

@@ -43,6 +43,7 @@ cl.exe /nologo /std:c++20 /O2 /MT /EHsc /utf-8 /W4 ^
     "%~dp0src\backend\process_map.cpp" ^
     "%~dp0src\backend\profiler.cpp" ^
     "%~dp0src\backend\clustering.cpp" ^
+    "%~dp0src\backend\geoip.cpp" ^
     "%~dp0src\backend\traceroute.cpp" ^
     "%~dp0src\backend\url_probe.cpp" ^
     "%~dp0src\backend\sys_audit.cpp" ^

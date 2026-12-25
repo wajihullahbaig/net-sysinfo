@@ -3,6 +3,7 @@
 
 #include "diagnostics.hpp"
 #include "contracts.hpp"
+#include "geoip.hpp"
 #include "logger.hpp"
 
 #include <winsock2.h>
@@ -11,31 +12,14 @@
 #include <ipexport.h>
 #include <icmpapi.h>
 #include <windns.h>
-#include <winhttp.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <mutex>
-#include <unordered_map>
 #include <vector>
 
 namespace netprof {
 namespace {
-
-struct GeoRecord {
-    bool valid = false;
-    double lat = 0.0;
-    double lon = 0.0;
-    std::string city;
-    std::string country;
-    std::string isp;
-};
-
-std::mutex g_geo_mutex;
-std::unordered_map<std::string, GeoRecord> g_geo_cache;
 
 double qpc_now_ms() noexcept {
     static LARGE_INTEGER freq = [] {
@@ -61,133 +45,16 @@ std::string clean_target_input(std::string_view raw) {
     return s;
 }
 
-std::wstring utf8_to_wide(std::string_view str) {
-    if (str.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, str.data(), static_cast<int>(str.size()), nullptr, 0);
-    std::wstring out(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, str.data(), static_cast<int>(str.size()), out.data(), n);
-    return out;
-}
-
-std::string json_extract_str(std::string_view json, std::string_view key_prefix) {
-    const size_t pos = json.find(key_prefix);
-    if (pos == std::string_view::npos) return {};
-    const size_t start = pos + key_prefix.size();
-    const size_t end = json.find('"', start);
-    return end == std::string_view::npos ? std::string{} : std::string(json.substr(start, end - start));
-}
-
-bool json_extract_num(std::string_view json, std::string_view key_prefix, double& out_val) {
-    const size_t pos = json.find(key_prefix);
-    if (pos == std::string_view::npos) return false;
-    const char* begin = json.data() + pos + key_prefix.size();
-    char* end_ptr = nullptr;
-    out_val = std::strtod(begin, &end_ptr);
-    return end_ptr != begin;
-}
-
-GeoRecord infer_geo_from_ptr(std::string_view hostname) {
-    struct IxpCity { const char* code; const char* city; const char* cc; double lat; double lon; };
-    static constexpr IxpCity kHubs[] = {
-        {"iad", "Ashburn", "US", 39.04, -77.49}, {"ewr", "Newark", "US", 40.74, -74.17},
-        {"nyc", "New York", "US", 40.71, -74.01}, {"lax", "Los Angeles", "US", 34.05, -118.24},
-        {"sjc", "San Jose", "US", 37.34, -121.89}, {"sfo", "San Francisco", "US", 37.77, -122.42},
-        {"ord", "Chicago", "US", 41.88, -87.63}, {"dfw", "Dallas", "US", 32.78, -96.80},
-        {"sea", "Seattle", "US", 47.61, -122.33}, {"mia", "Miami", "US", 25.76, -80.19},
-        {"lhr", "London", "GB", 51.51, -0.13}, {"lon", "London", "GB", 51.51, -0.13},
-        {"fra", "Frankfurt", "DE", 50.11, 8.68}, {"ams", "Amsterdam", "NL", 52.37, 4.90},
-        {"cdg", "Paris", "FR", 48.86, 2.35}, {"par", "Paris", "FR", 48.86, 2.35},
-        {"mrs", "Marseille", "FR", 43.30, 5.37}, {"dxb", "Dubai", "AE", 25.20, 55.27},
-        {"bom", "Mumbai", "IN", 19.08, 72.88}, {"sin", "Singapore", "SG", 1.35, 103.82},
-        {"hkg", "Hong Kong", "HK", 22.32, 114.17}, {"nrt", "Tokyo", "JP", 35.68, 139.69},
-        {"tyo", "Tokyo", "JP", 35.68, 139.69}, {"syd", "Sydney", "AU", -33.87, 151.21}
-    };
-    std::string lower(hostname);
-    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    for (const auto& h : kHubs) {
-        if (lower.find(h.code) != std::string::npos) {
-            return GeoRecord{true, h.lat, h.lon, h.city, h.cc, "IXP Transit"};
-        }
-    }
-    return {};
-}
-
-GeoRecord query_geo_winhttp(std::string_view ip_or_empty) {
-    HINTERNET session = WinHttpOpen(L"net-sysinfo-geo/2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) return {};
-    WinHttpSetTimeouts(session, 750, 750, 750, 750);
-
-    const std::wstring path = utf8_to_wide(
-        "/json/" + std::string(ip_or_empty) + "?fields=status,countryCode,city,lat,lon,isp");
-    HINTERNET conn = WinHttpConnect(session, L"ip-api.com", INTERNET_DEFAULT_HTTP_PORT, 0);
-    HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", path.c_str(), nullptr,
-                                              WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0)
-                         : nullptr;
-    std::string body;
-    if (req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                                  WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        WinHttpReceiveResponse(req, nullptr)) {
-        char buf[1024];
-        DWORD read_bytes = 0;
-        while (WinHttpReadData(req, buf, sizeof(buf), &read_bytes) && read_bytes > 0 && body.size() < 4096) {
-            body.append(buf, read_bytes);
-        }
-    }
-    if (req) WinHttpCloseHandle(req);
-    if (conn) WinHttpCloseHandle(conn);
-    WinHttpCloseHandle(session);
-
-    GeoRecord rec;
-    if (json_extract_str(body, "\"status\":\"") == "success" &&
-        json_extract_num(body, "\"lat\":", rec.lat) &&
-        json_extract_num(body, "\"lon\":", rec.lon)) {
-        rec.valid = true;
-        rec.city = json_extract_str(body, "\"city\":\"");
-        rec.country = json_extract_str(body, "\"countryCode\":\"");
-        rec.isp = json_extract_str(body, "\"isp\":\"");
-    }
-    return rec;
-}
-
 void populate_hop_geo(TraceHopDetail& hop) {
     if (hop.timed_out || hop.address.empty()) return;
-    const bool is_local = (hop.zone == "LAN_GATEWAY" || hop.zone == "ISP_CGNAT");
-    const std::string cache_key = is_local ? "__SELF__" : hop.address;
-
-    {
-        std::lock_guard<std::mutex> lock(g_geo_mutex);
-        const auto it = g_geo_cache.find(cache_key);
-        if (it != g_geo_cache.end()) {
-            if (it->second.valid) {
-                hop.has_geo = true;
-                hop.lat = it->second.lat;
-                hop.lon = it->second.lon;
-                hop.city = it->second.city;
-                hop.country = it->second.country;
-                hop.isp = is_local ? "Local Gateway" : it->second.isp;
-            }
-            return;
-        }
-    }
-
-    GeoRecord fetched = query_geo_winhttp(is_local ? "" : hop.address);
-    if (!fetched.valid && !hop.hostname.empty()) {
-        fetched = infer_geo_from_ptr(hop.hostname);
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(g_geo_mutex);
-        g_geo_cache[cache_key] = fetched;
-    }
-
-    if (fetched.valid) {
+    const GeoLocation loc = geoip_lookup_sync(hop.address, hop.hostname);
+    if (loc.valid) {
         hop.has_geo = true;
-        hop.lat = fetched.lat;
-        hop.lon = fetched.lon;
-        hop.city = fetched.city;
-        hop.country = fetched.country;
-        hop.isp = is_local ? "Local Gateway" : fetched.isp;
+        hop.lat = loc.lat;
+        hop.lon = loc.lon;
+        hop.city = loc.city;
+        hop.country = loc.country;
+        hop.isp = loc.isp;
     }
 }
 

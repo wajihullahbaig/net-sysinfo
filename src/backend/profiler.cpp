@@ -3,6 +3,7 @@
 
 #include "profiler.hpp"
 #include "clustering.hpp"
+#include "geoip.hpp"
 #include "logger.hpp"
 
 #include <winsock2.h>
@@ -239,6 +240,10 @@ ProfileTick FlowProfiler::build_tick(CaptureMode mode, uint32_t local_ip, const 
     tick.uptime_sec = (now_ms - start_tick_ms_) / 1000;
     tick.capture_mode = mode;
     tick.local_ip_host_order = local_ip;
+    if (const GeoLocation self = geoip_self_location(); self.valid) {
+        tick.has_origin_geo = true; tick.origin_lat = self.lat; tick.origin_lon = self.lon;
+        tick.origin_city = self.city; tick.origin_country = self.country;
+    }
 
     std::unordered_set<uint32_t> unique_pids;
 
@@ -318,6 +323,19 @@ ProfileTick FlowProfiler::build_tick(CaptureMode mode, uint32_t local_ip, const 
             }
 
             snap.segment = classify_flow_segment(snap);
+            const std::string geo_ip = (!entry.domain.empty() && entry.domain.front() == '[')
+                                           ? entry.domain
+                                           : format_ipv4_host(entry.key.remote_ip);
+            if (const GeoLocation g = geoip_lookup_cached(geo_ip, entry.domain); g.valid) {
+                snap.has_geo = true;
+                snap.geo_lat = g.lat;
+                snap.geo_lon = g.lon;
+                snap.geo_city = g.city;
+                snap.geo_country = g.country;
+                snap.geo_isp = g.isp;
+            } else {
+                geoip_enqueue_async(geo_ip);
+            }
             tick.total_bytes_in_per_sec += snap.bytes_in_per_sec;
             tick.total_bytes_out_per_sec += snap.bytes_out_per_sec;
             tick.segment_bytes_per_sec[static_cast<size_t>(snap.segment)] +=
@@ -473,19 +491,8 @@ void FlowProfiler::push_alert(uint64_t now_ms, std::string_view kind, std::strin
 }
 
 void FlowProfiler::evaluate_alerts(const std::vector<FlowSnapshot>& flows, uint64_t now_ms) {
-    for (const auto& f : flows) {
-        const std::string ep = !f.domain.empty() ? f.domain : format_ipv4_host(f.key.remote_ip);
-        if (f.bytes_out_per_sec >= cfg_.egress_alert_bps) {
-            push_alert(now_ms, "EGRESS_SPIKE", "WARN", f.process_name, ep,
-                       "Upload " + std::to_string(f.bytes_out_per_sec / 1024) + " KB/s");
-        }
-        if (f.rtt_ms >= cfg_.high_rtt_alert_ms) {
-            push_alert(now_ms, "HIGH_RTT", "WARN", f.process_name, ep,
-                       "Kernel RTT " + std::to_string(f.rtt_ms) + " ms");
-        }
-        if ((f.tcp_flags_seen & kTcpFlagRst) != 0) {
-            push_alert(now_ms, "TCP_RST", "INFO", f.process_name, ep, "TCP Reset flag observed");
-        }
+    for (const auto& a : detect_flow_alerts(flows, cfg_.egress_alert_bps, cfg_.high_rtt_alert_ms)) {
+        push_alert(now_ms, a.kind, a.severity, a.process_name, a.endpoint, a.detail);
     }
 }
 

@@ -107,6 +107,12 @@ struct FlowSnapshot {
     uint32_t rtt_ms = 0;
     uint8_t ttl = 0;
     uint8_t tcp_flags_seen = 0;
+    bool has_geo = false;
+    double geo_lat = 0.0;
+    double geo_lon = 0.0;
+    std::string geo_city;
+    std::string geo_country;
+    std::string geo_isp;
 };
 
 struct ClusterNode {
@@ -160,6 +166,11 @@ struct ProfileTick {
     uint64_t uptime_sec = 0;
     CaptureMode capture_mode = CaptureMode::RawPacket;
     uint32_t local_ip_host_order = 0;
+    bool has_origin_geo = false;
+    double origin_lat = 0.0;
+    double origin_lon = 0.0;
+    std::string origin_city;
+    std::string origin_country;
     uint64_t total_bytes_in_per_sec = 0;
     uint64_t total_bytes_out_per_sec = 0;
     uint32_t total_packets_in_per_sec = 0;

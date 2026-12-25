@@ -53,6 +53,12 @@ export interface FlowRecord {
   readonly ttl: number;
   readonly tcpFlags: string;
   readonly url: string;
+  readonly hasGeo: boolean;
+  readonly geoLat: number;
+  readonly geoLon: number;
+  readonly geoCity: string;
+  readonly geoCountry: string;
+  readonly geoIsp: string;
 }
 
 export interface LogRecord {
@@ -121,11 +127,20 @@ export interface PingResult {
   readonly error: string;
 }
 
+export interface OriginGeo {
+  readonly valid: boolean;
+  readonly lat: number;
+  readonly lon: number;
+  readonly city: string;
+  readonly country: string;
+}
+
 export interface ProfileTick {
   readonly timestampMs: number;
   readonly uptimeSec: number;
   readonly captureMode: CaptureMode;
   readonly localIp: string;
+  readonly originGeo: OriginGeo;
   readonly totals: TotalsSummary;
   readonly packetSizeBins: readonly [number, number, number, number];
   readonly segmentBytesPerSec: Readonly<Record<TrafficSegment, number>>;

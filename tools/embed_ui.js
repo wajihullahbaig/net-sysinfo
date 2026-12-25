@@ -20,6 +20,8 @@ const moduleOrder = [
   "canvas_timeline.js",
   "world_map_data.js",
   "world_map.js",
+  "live_world_map.js",
+  "world_view.js",
   "url_probe_tab.js",
   "ping_tab.js",
   "audit_tab.js",
@@ -45,7 +47,8 @@ new vm.Script(bundledJs, { filename: "embedded-bundle.js" });
 const css = [
   fs.readFileSync(path.join(frontendDir, "styles.css"), "utf8"),
   fs.readFileSync(path.join(frontendDir, "styles_tree.css"), "utf8"),
-  fs.readFileSync(path.join(frontendDir, "styles_diag.css"), "utf8")
+  fs.readFileSync(path.join(frontendDir, "styles_diag.css"), "utf8"),
+  fs.readFileSync(path.join(frontendDir, "styles_world.css"), "utf8")
 ].join("\n");
 const htmlTemplate = fs.readFileSync(path.join(frontendDir, "index.html"), "utf8");
 

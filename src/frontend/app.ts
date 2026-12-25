@@ -7,6 +7,7 @@ import { InspectorView } from "./inspector.js";
 import { LogDrawerView } from "./log_drawer.js";
 import { ProfilerStore, REFRESH_PRESETS_MS, type FlowSortColumn } from "./state.js";
 import { TopTalkersView } from "./top_talkers.js";
+import { WorldTrafficView } from "./world_view.js";
 import { ZoomController } from "./zoom.js";
 
 function formatIntervalSec(ms: number): string {
@@ -23,8 +24,10 @@ function bootstrap(): void {
   const waveCanvas = document.getElementById("wave-canvas") as HTMLCanvasElement | null;
   const histCanvas = document.getElementById("hist-canvas") as HTMLCanvasElement | null;
   const diagModal = document.getElementById("diag-modal");
+  const worldCanvas = document.getElementById("live-world-canvas") as HTMLCanvasElement | null;
+  const worldTooltip = document.getElementById("live-world-tooltip");
 
-  if (!clusterCanvas || !clusterTooltip || !treeOverlay || !waveCanvas || !histCanvas || !diagModal) {
+  if (!clusterCanvas || !clusterTooltip || !treeOverlay || !waveCanvas || !histCanvas || !diagModal || !worldCanvas || !worldTooltip) {
     throw new Error("Required telemetry UI elements missing");
   }
 
@@ -38,6 +41,7 @@ function bootstrap(): void {
   const chartsView = new TimelineChartsView(waveCanvas, histCanvas, store, zoom);
   const inspectorView = new InspectorView(store, onTraceTarget, onProbeUrl);
   const topTalkersView = new TopTalkersView(store, onTraceTarget, onPingTarget, onProbeUrl);
+  const worldView = new WorldTrafficView(worldCanvas, worldTooltip, store, onPingTarget, onProbeUrl);
   const logDrawerView = new LogDrawerView(store);
 
   const syncZoomLabels = (): void => {
@@ -61,6 +65,7 @@ function bootstrap(): void {
     chartsView.render();
     inspectorView.render();
     topTalkersView.render();
+    worldView.syncData();
     logDrawerView.render();
   });
 
@@ -182,6 +187,7 @@ function bootstrap(): void {
   const circumference = 2 * Math.PI * 8;
   const animate = (now: number): void => {
     clusterView.renderFrame();
+    worldView.renderFrame();
     if (dialCircle) {
       const progress = store.getRefreshProgress(now);
       dialCircle.style.strokeDashoffset = `${circumference * (1 - progress)}`;

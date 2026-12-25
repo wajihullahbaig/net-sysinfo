@@ -1,6 +1,27 @@
 // Compact [longitude, latitude] coastline polygons for offline global traceroute map rendering.
 export type LonLat = readonly [number, number];
 
+export const MAP_MIN_LAT = -58;
+export const MAP_MAX_LAT = 80;
+
+export function projectLonLat(lon: number, lat: number, w: number, h: number): { x: number; y: number } {
+  const clampedLat = Math.min(MAP_MAX_LAT, Math.max(MAP_MIN_LAT, lat));
+  return {
+    x: ((lon + 180) / 360) * w,
+    y: ((MAP_MAX_LAT - clampedLat) / (MAP_MAX_LAT - MAP_MIN_LAT)) * h
+  };
+}
+
+export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLon = (lon2 - lon1) * rad;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+  return Math.round(6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
 export const WORLD_LANDMASSES: readonly (readonly LonLat[])[] = [
   // North America & Central America
   [

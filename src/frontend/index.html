@@ -12,6 +12,10 @@
       <div class="brand-group">
         <span id="live-dot" class="status-dot live"></span>
         <span class="brand-title">NET-SYSINFO</span>
+        <div class="view-switcher">
+          <button type="button" class="pill-btn active" data-main-view="clusters">Cluster &amp; Flows</button>
+          <button type="button" class="pill-btn" data-main-view="world">Global Traffic Map</button>
+        </div>
         <span id="capture-badge" class="badge badge-raw">INITIALIZING</span>
         <button type="button" id="btn-elevate" class="action-btn elevate-btn" style="display:none;" title="Relaunch elevated via Windows UAC for raw packet, TLS SNI, and HTTP URL capture">⚡ Elevate</button>
         <select id="adapter-select" class="compact-select" title="Switch active network adapter">
@@ -90,7 +94,7 @@
       </div>
     </section>
 
-    <main class="workspace">
+    <main id="workspace-clusters" class="workspace">
       <section class="panel">
         <div class="panel-header">
           <span>DIRECTIONAL ACTIVITY CLUSTERS &amp; PROCESS TREE</span>
@@ -229,6 +233,62 @@
                 <tbody id="alerts-tbody"></tbody>
               </table>
             </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <main id="workspace-world" class="workspace-world" style="display:none;">
+      <section class="panel">
+        <div class="panel-header">
+          <span>PROCESS &amp; REACH TREE</span>
+        </div>
+        <div class="sub-toolbar">
+          <input id="world-tree-search" class="search-input" style="width:100%;" type="search" placeholder="Filter process, city, domain..." />
+        </div>
+        <div id="world-tree-list" class="world-tree-scroll"></div>
+      </section>
+
+      <div class="world-main-col">
+        <section class="panel" style="flex:1.25;">
+          <div class="panel-header">
+            <span>LIVE GLOBAL BIDIRECTIONAL TRAFFIC MAP</span>
+            <span id="wmap-trace-status" class="panel-hint">Click a destination pin or tree node to inspect deep path</span>
+          </div>
+          <div class="world-map-stage">
+            <canvas id="live-world-canvas"></canvas>
+            <div id="live-world-tooltip" class="cluster-tooltip"></div>
+            <div class="canvas-zoom-bar">
+              <button type="button" id="btn-wmap-out" class="icon-btn" title="Zoom out map">−</button>
+              <span id="wmap-zoom-label" class="canvas-zoom-text">100%</span>
+              <button type="button" id="btn-wmap-in" class="icon-btn" title="Zoom in map">+</button>
+              <button type="button" id="btn-wmap-reset" class="icon-btn" title="Reset map view">⟲</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" style="flex:1;">
+          <div id="world-detail-card" class="world-detail-card"></div>
+          <div class="sub-toolbar">
+            <span class="panel-hint">GEOLOCATED SOURCE ↔ DESTINATION FLOWS</span>
+            <input id="world-table-search" class="search-input" style="margin-left:auto;" type="search" placeholder="Search endpoint, city, ISP..." />
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th data-wsort="process">Source Process</th>
+                  <th data-wsort="dest">Destination / URL</th>
+                  <th data-wsort="geo">Location &amp; ISP</th>
+                  <th class="num" data-wsort="dist">Distance</th>
+                  <th class="num sorted" data-wsort="down">↓ Return/s</th>
+                  <th class="num" data-wsort="up">↑ Out/s</th>
+                  <th class="num" data-wsort="rtt">Total · RTT</th>
+                  <th class="num">Deep Path</th>
+                </tr>
+              </thead>
+              <tbody id="world-flows-tbody"></tbody>
+            </table>
           </div>
         </section>
       </div>

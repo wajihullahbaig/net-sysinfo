@@ -172,17 +172,41 @@ std::vector<ClusterNode> build_activity_clusters(const std::vector<FlowSnapshot>
     return out;
 }
 
+std::vector<TrafficAlert> detect_flow_alerts(const std::vector<FlowSnapshot>& flows,
+                                             uint64_t egress_bps_threshold, uint32_t high_rtt_ms) {
+    std::vector<TrafficAlert> out;
+    for (const auto& f : flows) {
+        const std::string ep = !f.domain.empty() ? f.domain : format_ipv4_host(f.key.remote_ip);
+        if (f.bytes_out_per_sec >= egress_bps_threshold) {
+            out.push_back(TrafficAlert{0, 0, "EGRESS_SPIKE", "WARN", f.process_name, ep,
+                                       "Upload " + std::to_string(f.bytes_out_per_sec / 1024) + " KB/s"});
+        }
+        if (f.rtt_ms >= high_rtt_ms) {
+            out.push_back(TrafficAlert{0, 0, "HIGH_RTT", "WARN", f.process_name, ep,
+                                       "Kernel RTT " + std::to_string(f.rtt_ms) + " ms"});
+        }
+        if ((f.tcp_flags_seen & kTcpFlagRst) != 0) {
+            out.push_back(TrafficAlert{0, 0, "TCP_RST", "INFO", f.process_name, ep,
+                                       "TCP Reset flag observed"});
+        }
+    }
+    return out;
+}
+
 std::string serialize_tick_json(const ProfileTick& tick) {
     std::string j;
     j.reserve(16384);
     char num[512];
 
     std::snprintf(num, sizeof(num),
-                  "{\"timestampMs\":%llu,\"uptimeSec\":%llu,\"captureMode\":\"%s\",\"localIp\":\"%s\",",
+                  "{\"timestampMs\":%llu,\"uptimeSec\":%llu,\"captureMode\":\"%s\",\"localIp\":\"%s\","
+                  "\"originGeo\":{\"valid\":%s,\"lat\":%.4f,\"lon\":%.4f,\"city\":\"%s\",\"country\":\"%s\"},",
                   static_cast<unsigned long long>(tick.timestamp_epoch_ms),
                   static_cast<unsigned long long>(tick.uptime_sec),
                   capture_mode_to_string(tick.capture_mode),
-                  format_ipv4_host(tick.local_ip_host_order).c_str());
+                  format_ipv4_host(tick.local_ip_host_order).c_str(),
+                  tick.has_origin_geo ? "true" : "false", tick.origin_lat, tick.origin_lon,
+                  json_escape(tick.origin_city).c_str(), json_escape(tick.origin_country).c_str());
     j += num;
 
     std::snprintf(num, sizeof(num),
@@ -247,13 +271,18 @@ std::string serialize_tick_json(const ProfileTick& tick) {
         std::snprintf(num, sizeof(num),
                       "\"localPort\":%u,\"remotePort\":%u,\"pid\":%u,"
                       "\"bytesInPerSec\":%llu,\"bytesOutPerSec\":%llu,\"totalBytes\":%llu,"
-                      "\"packetsPerSec\":%u,\"meanPacketBytes\":%u,\"rttMs\":%u,\"ttl\":%u}",
+                      "\"packetsPerSec\":%u,\"meanPacketBytes\":%u,\"rttMs\":%u,\"ttl\":%u,"
+                      "\"hasGeo\":%s,\"geoLat\":%.4f,\"geoLon\":%.4f,",
                       f.key.local_port, f.key.remote_port, f.pid,
                       static_cast<unsigned long long>(f.bytes_in_per_sec),
                       static_cast<unsigned long long>(f.bytes_out_per_sec),
                       static_cast<unsigned long long>(f.total_bytes),
-                      f.packets_per_sec, f.mean_packet_bytes, f.rtt_ms, f.ttl);
+                      f.packets_per_sec, f.mean_packet_bytes, f.rtt_ms, f.ttl,
+                      f.has_geo ? "true" : "false", f.geo_lat, f.geo_lon);
         j += num;
+        j += "\"geoCity\":\"" + json_escape(f.geo_city) +
+             "\",\"geoCountry\":\"" + json_escape(f.geo_country) +
+             "\",\"geoIsp\":\"" + json_escape(f.geo_isp) + "\"}";
     }
 
     j += "],\"topEndpoints\":[";
